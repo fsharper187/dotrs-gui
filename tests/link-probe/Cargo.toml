@@ -1,0 +1,17 @@
+[package]
+name = "dotrs-gui-link-probe"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+default = ["gpu", "compression"]
+gpu = ["dotrs-gui/gpu"]
+compression = ["dotrs-gui/compression"]
+
+[dependencies]
+dotrs-gui = { path = "../../crates/dotrs-gui", default-features = false }
+dotrs-gui-pal = { path = "../../crates/dotrs-gui-pal", default-features = false, features = ["cdylib-probe"] }

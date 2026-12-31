@@ -1,0 +1,16 @@
+[package]
+name = "dotrs-gui-runner"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+
+[[bin]]
+name = "dotrs-gui-runner"
+path = "src/main.rs"
+harness = false
+test = false
+doctest = false
+bench = false
+
+[dependencies]
+dotrs = { workspace = true, features = ["standalone-runtime", "fs", "process"] }

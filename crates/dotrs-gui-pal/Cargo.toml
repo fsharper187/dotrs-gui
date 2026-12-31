@@ -1,0 +1,13 @@
+[package]
+name = "dotrs-gui-pal"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+
+[features]
+default = []
+cdylib-probe = []
+external-allocator = []
+
+[dependencies]
+dotrs = { workspace = true }

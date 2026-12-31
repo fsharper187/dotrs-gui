@@ -1,0 +1,38 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/dotrs-gui-pal",
+    "crates/dotrs-gui",
+    "tests/link-probe",
+    "tests/none-link",
+    "tests/suite",
+    "tests/runner",
+]
+default-members = [
+    "crates/dotrs-gui-pal",
+    "crates/dotrs-gui",
+    "tests/link-probe",
+    "tests/suite",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license-file = "LICENSE"
+
+[workspace.dependencies]
+dotrs = { path = "../dotrs/crates/dotrs", default-features = false }
+dotrs-gpu = { path = "../dotrs-gpu/crates/dotrs-gpu", default-features = false }
+dotrs-font = { path = "../dotrs-font/crates/dotrs-font", default-features = false }
+dotrs-fontc = { path = "../dotrs-font/tools/dotrs-fontc", default-features = false }
+
+[profile.dev]
+panic = "abort"
+debug = false
+
+[profile.release]
+panic = "abort"
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = "symbols"
