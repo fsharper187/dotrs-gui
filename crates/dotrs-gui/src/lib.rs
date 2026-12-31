@@ -14,8 +14,17 @@ pub use crate::dl_types::{
 };
 pub use crate::error::{GuiError, GuiErrorKind, GuiResult};
 #[cfg(feature = "gpu")]
+pub use crate::gpu::{
+    GpuBackend, GpuBackendConfig, GpuFrameStats, SwapchainLifecycle, WindowPresentOutcome,
+    WindowRenderJob,
+};
+#[cfg(feature = "gpu")]
 pub use crate::gpu_bridge::{try_surface_descriptor_from_token, try_surface_handle_from_token};
 pub use crate::occlusion::{MAX_OCCLUDERS, OcclusionCuller};
+pub use crate::renderer::{
+    ActiveBackendKind, FallbackReason, GuiFaultInjection, GuiRenderer, GuiRendererConfig,
+    RenderFrameReport,
+};
 pub use crate::resources::{FontSlotId, ImageId, ResourceStore, StreamSlotId};
 
 pub mod color;
@@ -25,6 +34,9 @@ pub mod dl_codec;
 pub mod dl_types;
 pub mod error;
 #[cfg(feature = "gpu")]
+pub mod gpu;
+#[cfg(feature = "gpu")]
 pub mod gpu_bridge;
 pub mod occlusion;
+pub mod renderer;
 pub mod resources;

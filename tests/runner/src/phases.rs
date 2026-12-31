@@ -13,6 +13,7 @@ use crate::proc_util::{
     format_ms, resolve_target_dir, shell_quote, try_run_command, try_wsl_run_sh,
     windows_path_to_wsl,
 };
+use crate::setup;
 use crate::uefi_qemu;
 
 const WIN_LIB_LIMIT_MS: i64 = 5_000;
@@ -225,7 +226,12 @@ pub fn run_phase_a_windows(workspace_root: &PathBuf) -> Result<HostPhaseMetrics,
         ],
     )?;
     require_ok("Phase A suite既定ビルド", &sb_def)?;
-    let sr_def = try_run_command(suite_exe.as_str(), &[], Some(workspace_root), &[])?;
+    let sr_def = try_run_command(
+        suite_exe.as_str(),
+        &[],
+        Some(workspace_root),
+        &[("DISABLE_VK_LAYER_XSPLIT", "1")],
+    )?;
     let pass_default = verify_suite_output("Phase A default", &sr_def.output)?;
 
     let (sb_min, _) = cargo_host(
@@ -240,7 +246,12 @@ pub fn run_phase_a_windows(workspace_root: &PathBuf) -> Result<HostPhaseMetrics,
         ],
     )?;
     require_ok("Phase A suite最小ビルド", &sb_min)?;
-    let sr_min = try_run_command(suite_exe.as_str(), &[], Some(workspace_root), &[])?;
+    let sr_min = try_run_command(
+        suite_exe.as_str(),
+        &[],
+        Some(workspace_root),
+        &[("DISABLE_VK_LAYER_XSPLIT", "1")],
+    )?;
     let pass_min = verify_suite_output("Phase A minimal", &sr_min.output)?;
 
     Ok(HostPhaseMetrics {
@@ -347,12 +358,18 @@ pub fn run_phase_wsl(
         "{}/debug/dotrs-gui-test-suite",
         target_dir.trim_end_matches('/')
     );
+    let icd_path = setup::find_wsl_lavapipe_icd(distro)?;
+    let q_icd = shell_quote(&icd_path);
+    let suite_run_cmd = format!(
+        "DOTRS_GUI_PAL_BACKEND=headless VK_DRIVER_FILES={q_icd} VK_ICD_FILENAMES={q_icd} exec {}",
+        shell_quote(&suite_bin)
+    );
     let sb_def = try_wsl_run_sh(
         distro,
         &format!("{prefix} cargo build --bin dotrs-gui-test-suite -p dotrs-gui-test-suite"),
     )?;
     require_ok(&format!("{phase} suite既定ビルド"), &sb_def.output)?;
-    let sr_def = try_wsl_run_sh(distro, &format!("exec {}", shell_quote(&suite_bin)))?;
+    let sr_def = try_wsl_run_sh(distro, &suite_run_cmd)?;
     let pass_default = verify_suite_output(&format!("{phase} default"), &sr_def.output)?;
 
     let sb_min = try_wsl_run_sh(
@@ -362,7 +379,7 @@ pub fn run_phase_wsl(
         ),
     )?;
     require_ok(&format!("{phase} suite最小ビルド"), &sb_min.output)?;
-    let sr_min = try_wsl_run_sh(distro, &format!("exec {}", shell_quote(&suite_bin)))?;
+    let sr_min = try_wsl_run_sh(distro, &suite_run_cmd)?;
     let pass_min = verify_suite_output(&format!("{phase} minimal"), &sr_min.output)?;
 
     Ok(HostPhaseMetrics {

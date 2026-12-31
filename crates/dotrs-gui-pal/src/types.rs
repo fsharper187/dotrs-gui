@@ -182,7 +182,49 @@ pub enum CursorIcon {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PalBackendKind {
     Win32,
+    Wayland,
+    Xcb,
     Headless,
     UefiGop,
     BareMetal,
+}
+
+/// PAL バックエンド選択方針です。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PalBackendPreference {
+    Auto,
+    Wayland,
+    Xcb,
+    Headless,
+}
+
+/// PAL 初期化オプションです。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PalCreateOptions<'a> {
+    pub preference: PalBackendPreference,
+    pub wayland_soname_override: Option<&'a str>,
+    pub xcb_soname_override: Option<&'a str>,
+}
+
+impl<'a> PalCreateOptions<'a> {
+    /// 指定された選択方針で既定オプションを構築します。
+    pub const fn new(preference: PalBackendPreference) -> Self {
+        Self {
+            preference,
+            wayland_soname_override: None,
+            xcb_soname_override: None,
+        }
+    }
+
+    /// Wayland 動的ライブラリの SONAME またはパスを上書きします。
+    pub const fn with_wayland_soname(mut self, soname: &'a str) -> Self {
+        self.wayland_soname_override = Some(soname);
+        self
+    }
+
+    /// XCB 動的ライブラリの SONAME またはパスを上書きします。
+    pub const fn with_xcb_soname(mut self, soname: &'a str) -> Self {
+        self.xcb_soname_override = Some(soname);
+        self
+    }
 }

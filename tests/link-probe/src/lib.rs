@@ -13,9 +13,11 @@ use dotrs_gui::{
 use dotrs_gui_pal::{DPI_SCALE_100_Q8_8, GuiPal, WindowDescriptor, WindowVisibility};
 
 #[cfg(feature = "gpu")]
-use dotrs_gui::try_surface_handle_from_token;
+use dotrs_gui::{GpuBackend, GpuBackendConfig, try_surface_handle_from_token};
+use dotrs_gui::{GuiRenderer, GuiRendererConfig};
 #[cfg(feature = "gpu")]
 use dotrs_gui_pal::RawSurfaceToken;
+use dotrs_gui_pal::{PalBackendPreference, PalCreateOptions};
 
 #[used]
 static LINK_ANCHOR: extern "C" fn(usize) -> usize =
@@ -172,9 +174,16 @@ pub extern "C" fn dotrs_gui_link_probe_run(seed: u32) -> u64 {
         )));
     }
 
-    // 通常到達しないガード分岐で既定 PAL 動的ローダ経路も実体リンクし非静的インポートを証明
+    // 通常到達しないガード分岐で既定 PAL / Linux 動的ローダ / GuiRenderer / GpuBackend 経路も実体リンク
     if black_box(seed) == u32::MAX {
         let _ = black_box(GuiPal::try_create_default());
+        let opts = PalCreateOptions::new(PalBackendPreference::Auto);
+        let _ = black_box(GuiPal::try_create_with_options(opts));
+        let _ = black_box(GuiRenderer::try_create(GuiRendererConfig::new()));
+        #[cfg(feature = "gpu")]
+        {
+            let _ = black_box(GpuBackend::try_create(GpuBackendConfig::new()));
+        }
     }
 
     black_box(acc)

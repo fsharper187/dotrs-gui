@@ -12,8 +12,9 @@ pub use crate::bare_metal::{
 pub use crate::error::{PalError, PalErrorKind, PalResult};
 pub use crate::event::{KeyCode, KeyMod, MouseButton, PalEvent};
 pub use crate::types::{
-    CursorIcon, DPI_SCALE_100_Q8_8, DirtyRectPx, PalBackendKind, PalWindowId, RawSurfaceToken,
-    WindowDescriptor, WindowKind, WindowSizePx, WindowVisibility,
+    CursorIcon, DPI_SCALE_100_Q8_8, DirtyRectPx, PalBackendKind, PalBackendPreference,
+    PalCreateOptions, PalWindowId, RawSurfaceToken, WindowDescriptor, WindowKind, WindowSizePx,
+    WindowVisibility,
 };
 
 pub mod bare_metal;
@@ -23,6 +24,22 @@ pub mod headless;
 pub mod probe;
 pub mod types;
 
+#[cfg(target_os = "linux")]
+mod linux_dispatch;
+#[cfg(target_os = "linux")]
+mod linux_dl;
+#[cfg(target_os = "linux")]
+mod linux_wayland_events;
+#[cfg(target_os = "linux")]
+mod linux_wayland_ffi;
+#[cfg(target_os = "linux")]
+mod linux_wayland_window;
+#[cfg(target_os = "linux")]
+mod linux_xcb_events;
+#[cfg(target_os = "linux")]
+mod linux_xcb_ffi;
+#[cfg(target_os = "linux")]
+mod linux_xcb_window;
 #[cfg(target_os = "uefi")]
 mod uefi_gop;
 #[cfg(target_os = "windows")]
@@ -38,6 +55,8 @@ use crate::headless::HeadlessPal;
 enum PalInner {
     #[cfg(target_os = "windows")]
     Win32(win32_window::Win32Pal),
+    #[cfg(target_os = "linux")]
+    Linux(linux_dispatch::LinuxPal),
     Headless(HeadlessPal),
     #[cfg(target_os = "uefi")]
     UefiGop(uefi_gop::UefiGopPal),
@@ -63,7 +82,7 @@ impl GuiPal {
         }
         #[cfg(target_os = "linux")]
         {
-            Ok(Self::create_headless(DPI_SCALE_100_Q8_8))
+            Self::try_create_with_preference(PalBackendPreference::Auto)
         }
         #[cfg(target_os = "uefi")]
         {
@@ -85,6 +104,36 @@ impl GuiPal {
         )))]
         {
             Ok(Self::create_headless(DPI_SCALE_100_Q8_8))
+        }
+    }
+
+    /// 指定されたバックエンド選択方針で初期化します。
+    pub fn try_create_with_preference(pref: PalBackendPreference) -> PalResult<Self> {
+        Self::try_create_with_options(PalCreateOptions::new(pref))
+    }
+
+    /// 指定されたオプション（選択方針および動的ライブラリ SONAME 上書き）で初期化します。
+    pub fn try_create_with_options(opts: PalCreateOptions<'_>) -> PalResult<Self> {
+        #[cfg(target_os = "linux")]
+        {
+            let lp = linux_dispatch::LinuxPal::try_create(opts)?;
+            Ok(Self {
+                kind: lp.backend_kind(),
+                inner: PalInner::Linux(lp),
+            })
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            match opts.preference {
+                PalBackendPreference::Auto => Self::try_create_default(),
+                PalBackendPreference::Headless => Ok(Self::create_headless(DPI_SCALE_100_Q8_8)),
+                PalBackendPreference::Wayland => Err(PalError::unsupported(
+                    "Wayland バックエンドは Linux ターゲット専用です",
+                )),
+                PalBackendPreference::Xcb => Err(PalError::unsupported(
+                    "XCB バックエンドは Linux ターゲット専用です",
+                )),
+            }
         }
     }
 
@@ -131,6 +180,8 @@ impl GuiPal {
         match &mut self.inner {
             #[cfg(target_os = "windows")]
             PalInner::Win32(p) => p.try_create_window(desc),
+            #[cfg(target_os = "linux")]
+            PalInner::Linux(p) => p.try_create_window(desc),
             PalInner::Headless(p) => p.try_create_window(desc),
             #[cfg(target_os = "uefi")]
             PalInner::UefiGop(p) => p.try_create_window(desc),
@@ -143,6 +194,8 @@ impl GuiPal {
         match &mut self.inner {
             #[cfg(target_os = "windows")]
             PalInner::Win32(p) => p.try_destroy_window(window),
+            #[cfg(target_os = "linux")]
+            PalInner::Linux(p) => p.try_destroy_window(window),
             PalInner::Headless(p) => p.try_destroy_window(window),
             #[cfg(target_os = "uefi")]
             PalInner::UefiGop(p) => p.try_destroy_window(window),
@@ -155,6 +208,8 @@ impl GuiPal {
         match &self.inner {
             #[cfg(target_os = "windows")]
             PalInner::Win32(p) => p.is_window_alive(window),
+            #[cfg(target_os = "linux")]
+            PalInner::Linux(p) => p.is_window_alive(window),
             PalInner::Headless(p) => p.is_window_alive(window),
             #[cfg(target_os = "uefi")]
             PalInner::UefiGop(p) => p.is_window_alive(window),
@@ -167,6 +222,8 @@ impl GuiPal {
         match &self.inner {
             #[cfg(target_os = "windows")]
             PalInner::Win32(p) => p.try_window_size(window),
+            #[cfg(target_os = "linux")]
+            PalInner::Linux(p) => p.try_window_size(window),
             PalInner::Headless(p) => p.try_window_size(window),
             #[cfg(target_os = "uefi")]
             PalInner::UefiGop(p) => p.try_window_size(window),
@@ -179,6 +236,8 @@ impl GuiPal {
         match &self.inner {
             #[cfg(target_os = "windows")]
             PalInner::Win32(p) => p.try_raw_surface_token(window),
+            #[cfg(target_os = "linux")]
+            PalInner::Linux(p) => p.try_raw_surface_token(window),
             PalInner::Headless(p) => p.try_raw_surface_token(window),
             #[cfg(target_os = "uefi")]
             PalInner::UefiGop(p) => p.try_raw_surface_token(window),
@@ -199,6 +258,15 @@ impl GuiPal {
         match &mut self.inner {
             #[cfg(target_os = "windows")]
             PalInner::Win32(p) => p.try_present_dirty_rects(
+                window,
+                full_bgra8,
+                full_width_px,
+                full_height_px,
+                stride_bytes,
+                dirty_rects,
+            ),
+            #[cfg(target_os = "linux")]
+            PalInner::Linux(p) => p.try_present_dirty_rects(
                 window,
                 full_bgra8,
                 full_width_px,
@@ -239,6 +307,8 @@ impl GuiPal {
         match &mut self.inner {
             #[cfg(target_os = "windows")]
             PalInner::Win32(p) => p.try_poll_event(),
+            #[cfg(target_os = "linux")]
+            PalInner::Linux(p) => p.try_poll_event(),
             PalInner::Headless(p) => p.try_poll_event(),
             #[cfg(target_os = "uefi")]
             PalInner::UefiGop(p) => p.try_poll_event(),
@@ -251,6 +321,8 @@ impl GuiPal {
         match &mut self.inner {
             #[cfg(target_os = "windows")]
             PalInner::Win32(p) => p.try_wait_event_timeout(timeout_micros),
+            #[cfg(target_os = "linux")]
+            PalInner::Linux(p) => p.try_wait_event_timeout(timeout_micros),
             PalInner::Headless(p) => p.try_wait_event_timeout(timeout_micros),
             #[cfg(target_os = "uefi")]
             PalInner::UefiGop(p) => p.try_wait_event_timeout(timeout_micros),
@@ -263,6 +335,8 @@ impl GuiPal {
         match &mut self.inner {
             #[cfg(target_os = "windows")]
             PalInner::Win32(p) => p.try_inject_event(event),
+            #[cfg(target_os = "linux")]
+            PalInner::Linux(p) => p.try_inject_event(event),
             PalInner::Headless(p) => p.try_inject_event(event),
             #[cfg(target_os = "uefi")]
             PalInner::UefiGop(p) => p.try_inject_event(event),
@@ -275,6 +349,8 @@ impl GuiPal {
         match &mut self.inner {
             #[cfg(target_os = "windows")]
             PalInner::Win32(p) => p.try_clipboard_text(),
+            #[cfg(target_os = "linux")]
+            PalInner::Linux(p) => p.try_clipboard_text(),
             PalInner::Headless(p) => p.try_clipboard_text(),
             #[cfg(target_os = "uefi")]
             PalInner::UefiGop(p) => p.try_clipboard_text(),
@@ -287,6 +363,8 @@ impl GuiPal {
         match &mut self.inner {
             #[cfg(target_os = "windows")]
             PalInner::Win32(p) => p.try_set_clipboard_text(text),
+            #[cfg(target_os = "linux")]
+            PalInner::Linux(p) => p.try_set_clipboard_text(text),
             PalInner::Headless(p) => p.try_set_clipboard_text(text),
             #[cfg(target_os = "uefi")]
             PalInner::UefiGop(p) => p.try_set_clipboard_text(text),
@@ -299,6 +377,8 @@ impl GuiPal {
         match &mut self.inner {
             #[cfg(target_os = "windows")]
             PalInner::Win32(p) => p.try_set_cursor_icon(window, icon),
+            #[cfg(target_os = "linux")]
+            PalInner::Linux(p) => p.try_set_cursor_icon(window, icon),
             PalInner::Headless(p) => p.try_set_cursor_icon(window, icon),
             #[cfg(target_os = "uefi")]
             PalInner::UefiGop(p) => p.try_set_cursor_icon(window, icon),
@@ -318,6 +398,8 @@ impl GuiPal {
         match &mut self.inner {
             #[cfg(target_os = "windows")]
             PalInner::Win32(p) => p.try_set_ime_cursor_rect(window, x, y, w, h),
+            #[cfg(target_os = "linux")]
+            PalInner::Linux(p) => p.try_set_ime_cursor_rect(window, x, y, w, h),
             PalInner::Headless(p) => p.try_set_ime_cursor_rect(window, x, y, w, h),
             #[cfg(target_os = "uefi")]
             PalInner::UefiGop(p) => p.try_set_ime_cursor_rect(window, x, y, w, h),
@@ -329,6 +411,8 @@ impl GuiPal {
     pub fn try_read_headless_pixels(&self, window: PalWindowId) -> PalResult<&[u8]> {
         match &self.inner {
             PalInner::Headless(p) => p.try_read_pixels(window),
+            #[cfg(target_os = "linux")]
+            PalInner::Linux(p) => p.try_read_headless_pixels(window),
             _ => Err(PalError::unsupported(
                 "try_read_headless_pixels は Headless バックエンド専用です",
             )),

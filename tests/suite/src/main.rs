@@ -5,6 +5,11 @@
 
 extern crate alloc;
 
+mod fallback_pal_tests;
+#[cfg(feature = "gpu")]
+mod gpu_render_tests;
+#[cfg(feature = "gpu")]
+mod pixel_parity_tests;
 mod test_cpu;
 mod test_dl;
 mod test_pal;
@@ -54,6 +59,29 @@ pub fn read_pixel_bgra8(
     }
 }
 
+/// 2 ピクセル間の B, G, R, A 各チャネル絶対差の最大値を返します。
+pub fn max_channel_diff(a: ColorBgra8, b: ColorBgra8) -> u8 {
+    a.b.abs_diff(b.b)
+        .max(a.g.abs_diff(b.g))
+        .max(a.r.abs_diff(b.r))
+        .max(a.a.abs_diff(b.a))
+}
+
+/// 同一長の 2 BGRA8 バッファ間で全チャネル絶対差の最大値を計算します。
+pub fn max_buffer_diff(a: &[u8], b: &[u8]) -> Result<u8, &'static str> {
+    if a.len() != b.len() {
+        return Err("比較バッファ長が一致しません");
+    }
+    let mut max_diff = 0u8;
+    for (&xa, &xb) in a.iter().zip(b.iter()) {
+        let d = xa.abs_diff(xb);
+        if d > max_diff {
+            max_diff = d;
+        }
+    }
+    Ok(max_diff)
+}
+
 fn run_group(cases: &[TestCase], passed: &mut usize, total: &mut usize) {
     for &(name, func) in cases {
         *total = total.saturating_add(1);
@@ -76,6 +104,12 @@ fn suite_main() -> i32 {
     run_group(test_dl::CASES, &mut passed, &mut total);
     run_group(test_cpu::CASES, &mut passed, &mut total);
     run_group(test_pal::CASES, &mut passed, &mut total);
+    #[cfg(feature = "gpu")]
+    {
+        run_group(gpu_render_tests::CASES, &mut passed, &mut total);
+        run_group(pixel_parity_tests::CASES, &mut passed, &mut total);
+    }
+    run_group(fallback_pal_tests::CASES, &mut passed, &mut total);
 
     Console::write_line(&format!("[SUITE] {passed}/{total} passed"));
     if passed == total && total >= 32 { 0 } else { 1 }

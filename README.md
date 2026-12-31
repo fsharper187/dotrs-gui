@@ -7,7 +7,8 @@
 - **対応ターゲット**: Windows MSVC (`x86_64-pc-windows-msvc`) / Linux glibc (`x86_64-unknown-linux-gnu`) / Linux musl (`x86_64-unknown-linux-musl`) / UEFI GOP (`x86_64-unknown-uefi`) / Bare-Metal (`x86_64-unknown-none`)
 - **DisplayList v1**: 48 バイト自己検証封筒（`DGUIDL` ヘッダ・`XxHash64`・32 バイト均一コマンドスロット・全 8 オペコード・16 バイト文字単位色付きグリフ・Quota 検証・Zstd 対応）
 - **FPU ゼロ `CpuBackend`**: 64x64 Dirty Tile 追跡・オクルージョンカリング・`Tier0Font` / `DfntFont` 描画・Write-Only フラッシュ
-- **`dotrs-gui-pal` 完全隔離アーキテクチャ**: ワークスペース内で `unsafe` と OS `#[cfg]` を `crates/dotrs-gui-pal` に完全隔離し、Windows では `kernel32.dll` のみの静的インポートから `user32.dll` / `gdi32.dll` / 任意の `imm32.dll` を動的ロード（`LOAD_LIBRARY_SEARCH_SYSTEM32`）
+- **`v0.2.0` GPU 統合と縮退**: `dotrs-gpu` 統合 `GpuBackend` Early-Z 2 パス描画、`SpirvBuilder` 内蔵シェーダ群、48 バイト `PipelineCache`、`GpuGlyphAtlas`、および GPU 未対応環境での `CpuBackend` 透過的自動縮退
+- **`dotrs-gui-pal` 完全隔離アーキテクチャ**: ワークスペース内で `unsafe` と OS `#[cfg]` を `crates/dotrs-gui-pal` に完全隔離。Windows では `kernel32.dll` のみの静的インポートから `user32.dll` / `gdi32.dll` / 任意の `imm32.dll` を動的ロード（`LOAD_LIBRARY_SEARCH_SYSTEM32`）し、Linux では `libc` のみの静的リンクから `libwayland-client.so.0` / `libxcb.so.1` を実行時動的ロード（`Auto` 時は `Wayland -> XCB -> Headless` の順で自動選択）
 
 ## ビルドと検証コマンド
 

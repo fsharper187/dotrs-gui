@@ -2,8 +2,9 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use dotrs::System::Console;
+use dotrs::System::Diagnostics::{ProcessOutput, ProcessStartInfo, Stdio};
 use dotrs::System::Environment;
-use dotrs::System::IO::PathBuf;
+use dotrs::System::IO::{File, PathBuf};
 
 use crate::proc_util::{
     ALPINE_DISTRO, DEBIAN_DISTRO, find_ovmf_code, find_qemu_exe, mask_sensitive_path,
@@ -115,6 +116,106 @@ fn check_wsl_distro(distro: &str, expected_target: &str, missing: &mut Vec<Strin
     }
 }
 
+fn wsl_run_root_sh(distro: &str, script: &str) -> Result<ProcessOutput, String> {
+    ProcessStartInfo::new("wsl.exe")
+        .env("WSL_UTF8", "1")
+        .arg("-d")
+        .arg(distro)
+        .arg("-u")
+        .arg("root")
+        .arg("--exec")
+        .arg("sh")
+        .arg("-lc")
+        .arg(script)
+        .stdin(Stdio::Null)
+        .stdout(Stdio::Piped)
+        .stderr(Stdio::Piped)
+        .create_no_window(true)
+        .output()
+        .map_err(|e| format!("wsl.exe ({distro} root) 起動失敗: {e}"))
+}
+
+/// WSL 上の Mesa Lavapipe ICD JSON パスを検出します。
+pub fn find_wsl_lavapipe_icd(distro: &str) -> Result<String, String> {
+    let res = try_wsl_run_sh(distro, "ls /usr/share/vulkan/icd.d/lvp_icd*.json")?;
+    if !res.output.success() {
+        return Err(format!(
+            "[{distro}] Lavapipe ICD 検出失敗: {}",
+            String::from_utf8_lossy(&res.output.stderr).trim()
+        ));
+    }
+    let found = String::from_utf8_lossy(&res.output.stdout)
+        .lines()
+        .map(|l| l.trim())
+        .find(|l| !l.is_empty())
+        .map(String::from)
+        .unwrap_or_default();
+    if found.is_empty() {
+        return Err(format!(
+            "[{distro}] /usr/share/vulkan/icd.d/lvp_icd*.json が見つかりません（`cargo setup-gui` を実行してください）"
+        ));
+    }
+    Ok(found)
+}
+
+fn ensure_wsl_lavapipe(distro: &str, missing: &mut Vec<String>) {
+    let is_alpine = distro == ALPINE_DISTRO;
+    let check_cmd = if is_alpine {
+        "test -e /usr/lib/libvulkan.so.1 && ls /usr/share/vulkan/icd.d/lvp_icd*.json >/dev/null 2>&1"
+    } else {
+        "test -e /usr/lib/x86_64-linux-gnu/libvulkan.so.1 && ls /usr/share/vulkan/icd.d/lvp_icd*.json >/dev/null 2>&1"
+    };
+    let ok = match try_wsl_run_sh(distro, check_cmd) {
+        Ok(res) => res.output.success(),
+        Err(_) => false,
+    };
+    if ok {
+        match find_wsl_lavapipe_icd(distro) {
+            Ok(icd) => Console::write_line(&format!(
+                "  [OK (already installed)] {distro}: libvulkan.so.1 + {icd}"
+            )),
+            Err(e) => {
+                Console::write_line(&format!("  [MISSING] {distro} Lavapipe: {e}"));
+                missing.push(format!("WSL2 {distro} Lavapipe"));
+            }
+        }
+        return;
+    }
+
+    let (pkg_label, install_cmd) = if is_alpine {
+        (
+            "vulkan-loader + mesa-vulkan-swrast",
+            "apk add --no-cache vulkan-loader mesa-vulkan-swrast",
+        )
+    } else {
+        (
+            "libvulkan1 + mesa-vulkan-drivers",
+            "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers",
+        )
+    };
+    Console::write_line(&format!("  [INSTALL] {distro}: {pkg_label}"));
+    match wsl_run_root_sh(distro, install_cmd) {
+        Ok(out) if out.success() => match find_wsl_lavapipe_icd(distro) {
+            Ok(icd) => Console::write_line(&format!("  [INSTALLED] {distro}: {icd}")),
+            Err(e) => {
+                Console::write_line(&format!("  [MISSING] {distro} Lavapipe 検出失敗: {e}"));
+                missing.push(format!("WSL2 {distro} Lavapipe"));
+            }
+        },
+        Ok(out) => {
+            Console::write_line(&format!(
+                "  [MISSING] {distro} Lavapipe 導入失敗: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+            missing.push(format!("WSL2 {distro} Lavapipe"));
+        }
+        Err(e) => {
+            Console::write_line(&format!("  [MISSING] {distro} Lavapipe 起動失敗: {e}"));
+            missing.push(format!("WSL2 {distro} Lavapipe"));
+        }
+    }
+}
+
 fn check_wsl_environments(missing: &mut Vec<String>) {
     if !Environment::is_windows() {
         Console::write_line("  [SKIP] 非 Windows 環境のため WSL2 診断をスキップ");
@@ -136,7 +237,9 @@ fn check_wsl_environments(missing: &mut Vec<String>) {
         }
     }
     check_wsl_distro(DEBIAN_DISTRO, DEBIAN_TARGET_TRIPLE, missing);
+    ensure_wsl_lavapipe(DEBIAN_DISTRO, missing);
     check_wsl_distro(ALPINE_DISTRO, ALPINE_TARGET_TRIPLE, missing);
+    ensure_wsl_lavapipe(ALPINE_DISTRO, missing);
 }
 
 /// `cargo setup-gui`: 全 5 ターゲット・Rust コンポーネント・WSL2・QEMU/OVMF を冪等診断します。
@@ -188,7 +291,15 @@ pub fn run_setup_gui(workspace_root: &PathBuf) -> Result<(), String> {
         }
     }
 
-    // 4. WSL2 Debian / Alpine 疎通確認
+    // 4. Windows Vulkan ローダ確認 ＆ WSL2 Debian / Alpine（Lavapipe 含む）疎通確認
+    if Environment::is_windows() {
+        if File::exists("C:\\Windows\\System32\\vulkan-1.dll") {
+            Console::write_line("  [OK] C:\\Windows\\System32\\vulkan-1.dll");
+        } else {
+            Console::write_line("  [MISSING] C:\\Windows\\System32\\vulkan-1.dll");
+            missing.push(String::from("vulkan-1.dll"));
+        }
+    }
     check_wsl_environments(&mut missing);
 
     // 5. QEMU + OVMF 確認

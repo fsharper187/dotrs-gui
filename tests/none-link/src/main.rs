@@ -16,8 +16,9 @@ use dotrs_font::{
     DfntBuilder, FontLicenseTag, FontMetrics, HmtxEntry, OutlineSegment, PixelFormat, WidthProfile,
 };
 use dotrs_gui::{
-    ColorBgra8, CpuBackend, DisplayList, DisplayListBuilder, DisplayListQuota, DlGlyphInstance,
-    DlSrcRect, FontSlotId, OcclusionCuller, PointPx, RectPx, ResourceStore,
+    ActiveBackendKind, ColorBgra8, CpuBackend, DisplayList, DisplayListBuilder, DisplayListQuota,
+    DlGlyphInstance, DlSrcRect, FontSlotId, GuiRenderer, OcclusionCuller, PointPx, RectPx,
+    ResourceStore,
 };
 use dotrs_gui_pal::{
     BareMetalDisplayInfo, BareMetalGuiDriver, CursorIcon, DPI_SCALE_100_Q8_8, GuiPal, PalEvent,
@@ -26,7 +27,9 @@ use dotrs_gui_pal::{
 };
 
 #[cfg(feature = "gpu")]
-use dotrs_gui::try_surface_descriptor_from_token;
+use dotrs_gui::{
+    FallbackReason, GpuBackend, GpuBackendConfig, gpu, try_surface_descriptor_from_token,
+};
 #[cfg(feature = "gpu")]
 use dotrs_gui_pal::RawSurfaceToken;
 
@@ -366,12 +369,21 @@ fn run_phase_d_uefi_gop() -> Result<(), &'static str> {
         let _ = DisplayList::try_decode(&zbytes, &quota).map_err(|_| "try_decode zstd failed")?;
     }
 
-    let mut cpu = CpuBackend::new();
-    let stats1 = cpu
-        .try_present_to_pal(&mut pal, main_win, &decoded, &resources)
+    let clear = ColorBgra8::from_rgb(18, 24, 38);
+    let mut renderer =
+        GuiRenderer::try_create_default().map_err(|_| "GuiRenderer try_create_default failed")?;
+    if renderer.active_backend() != ActiveBackendKind::Cpu {
+        return Err("UEFI did not fallback to CpuBackend");
+    }
+    #[cfg(feature = "gpu")]
+    if renderer.fallback_reason() != FallbackReason::UnsupportedPlatform {
+        return Err("UEFI fallback reason mismatch");
+    }
+    let rep1 = renderer
+        .try_render_window(&mut pal, main_win, &decoded, &resources, clear)
         .map_err(|_| "frame 1 present failed")?;
-    if stats1.dirty_tiles == 0 || stats1.total_tiles < 2 {
-        return Err("frame 1 dirty_tiles invalid");
+    if rep1.rendered_by != ActiveBackendKind::Cpu || rep1.frame_index != 0 {
+        return Err("frame 1 report invalid");
     }
 
     // Boot Services 離脱（Bare-Metal 一方向遷移）後もスナップショット GOP への差分転送を継続確認
@@ -384,11 +396,11 @@ fn run_phase_d_uefi_gop() -> Result<(), &'static str> {
     resources
         .try_update_stream_rect(stream_id, 2, 2, 4, 4, &patch, 4 * 4)
         .map_err(|_| "stream partial update failed")?;
-    let stats2 = cpu
-        .try_present_to_pal(&mut pal, main_win, &decoded, &resources)
+    let rep2 = renderer
+        .try_render_window(&mut pal, main_win, &decoded, &resources, clear)
         .map_err(|_| "frame 2 present failed")?;
-    if stats2.dirty_tiles == 0 || stats2.dirty_tiles >= stats2.total_tiles {
-        return Err("frame 2 dirty tile delta invalid");
+    if rep2.rendered_by != ActiveBackendKind::Cpu || rep2.frame_index != 1 {
+        return Err("frame 2 report invalid");
     }
 
     Ok(())
@@ -421,6 +433,20 @@ fn run_phase_e_bare_metal() -> i32 {
         if let Ok(raw_bytes) = builder.try_finish_raw()
             && let Ok(dl) = DisplayList::try_decode(&raw_bytes, &quota)
         {
+            if let Ok(mut renderer) = GuiRenderer::try_create_default()
+                && renderer.active_backend() == ActiveBackendKind::Cpu
+                && renderer
+                    .try_render_window(
+                        &mut headless,
+                        hwin,
+                        &dl,
+                        &resources,
+                        ColorBgra8::from_rgb(18, 24, 38),
+                    )
+                    .is_ok()
+            {
+                score = score.saturating_add(1);
+            }
             let mut cpu = CpuBackend::new();
             if let Ok(st1) = cpu.try_present_to_pal(&mut headless, hwin, &dl, &resources)
                 && st1.dirty_tiles > 0
@@ -446,13 +472,46 @@ fn run_phase_e_bare_metal() -> i32 {
     }
 
     #[cfg(feature = "gpu")]
-    if try_surface_descriptor_from_token(black_box(RawSurfaceToken::BareMetal {
-        display_id: 1,
-        framebuffer_token: 0x1000,
-    }))
-    .is_ok()
     {
-        score = score.saturating_add(1);
+        if try_surface_descriptor_from_token(black_box(RawSurfaceToken::BareMetal {
+            display_id: 1,
+            framebuffer_token: 0x1000,
+        }))
+        .is_ok()
+        {
+            score = score.saturating_add(1);
+        }
+        let bits = black_box(gpu::shader_abi::unorm8_to_f32_bits(black_box(128)));
+        if bits != 0 {
+            score = score.saturating_add(1);
+        }
+        let mut word_acc = 0usize;
+        if let Ok(w) = black_box(gpu::shader_prim::build_gui_vertex_spirv()) {
+            word_acc = word_acc.saturating_add(w.len());
+        }
+        if let Ok(w) = black_box(gpu::shader_prim::build_opaque_solid_frag_spirv()) {
+            word_acc = word_acc.saturating_add(w.len());
+        }
+        if let Ok(w) = black_box(gpu::shader_prim::build_translucent_prim_frag_spirv()) {
+            word_acc = word_acc.saturating_add(w.len());
+        }
+        if let Ok(w) = black_box(gpu::shader_media::build_textured_quad_frag_spirv(
+            true, 1024,
+        )) {
+            word_acc = word_acc.saturating_add(w.len());
+        }
+        if let Ok(w) = black_box(gpu::shader_media::build_glyph_r8_frag_spirv(false, 0)) {
+            word_acc = word_acc.saturating_add(w.len());
+        }
+        if let Ok(w) = black_box(gpu::shader_media::build_glyph_subpixel_frag_spirv(false, 0)) {
+            word_acc = word_acc.saturating_add(w.len());
+        }
+        if black_box(word_acc) > 0 {
+            score = score.saturating_add(1);
+        }
+        if black_box(score) == u32::MAX {
+            let _ = black_box(GpuBackend::try_create(GpuBackendConfig::new()));
+        }
     }
 
     if black_box(score) >= 2 { 0 } else { 1 }
