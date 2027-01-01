@@ -3,14 +3,17 @@
 
 extern crate alloc;
 
+use alloc::string::String;
 use alloc::vec;
 use core::hint::black_box;
 
 use dotrs_gui::{
-    App, AsyncAction, AsyncExecutionPolicy, ColorBgra8, CpuBackend, DisplayList,
+    App, AsyncAction, AsyncExecutionPolicy, Button, CheckBox, ColorBgra8, CpuBackend, DisplayList,
     DisplayListBuilder, DisplayListQuota, DlGlyphInstance, DlSrcRect, FontSlotId, GuiRenderer,
-    GuiRendererConfig, OcclusionCuller, PointPx, RectPx, ResourceStore, Sense, Signal, SizeSpec,
-    StreamSignal, TextDoc, Theme, Trigger, Ui, UiMemory,
+    GuiRendererConfig, Label, OcclusionCuller, Panel, PointPx, ProgressBar, RadioButton, RectPx,
+    ResourceStore, ScrollBar, Sense, Signal, SizeSpec, Slider, StreamScaleMode, StreamSignal,
+    StreamView, TextArea, TextBox, TextColorSpan, TextDoc, TextSelectionMode, Theme, Trigger, Ui,
+    UiMemory,
 };
 use dotrs_gui_pal::{DPI_SCALE_100_Q8_8, GuiPal, WindowDescriptor, WindowVisibility};
 
@@ -122,6 +125,91 @@ fn probe_v03_app_link() -> u64 {
         });
     if let Ok(mut session) = res {
         let _ = black_box(session.try_tick(1_000));
+        black_box(session.rendered_frame_count())
+    } else {
+        0
+    }
+}
+
+fn probe_v04_widgets(seed: u32) -> u64 {
+    let mut acc = 0u64;
+    let outer = RectPx::new(0, 0, 200, 160);
+    if let Some(r) = black_box(StreamScaleMode::IntegerScale.compute_dest_rect(outer, 64, 48)) {
+        acc = acc.wrapping_add(r.width as u64);
+    }
+    let _ = black_box(StreamScaleMode::AspectFit.compute_dest_rect(outer, 64, 48));
+    let _ = black_box(StreamScaleMode::Stretch.compute_dest_rect(outer, 64, 48));
+
+    let label_sig = Signal::new(String::from("L"));
+    let checked = Signal::new(seed % 2 == 0);
+    let radio = Signal::new(1u32);
+    let slider_val = Signal::new(25i32);
+    let scroll_v = Signal::new(0i32);
+    let scroll_h = Signal::new(0i32);
+    let trig = Trigger::new();
+    let act = AsyncAction::new();
+    let tb_sig = Signal::new(String::from("tb"));
+    let doc = TextDoc::from_text("a\nb\nc");
+    doc.set_color_spans(vec![TextColorSpan::new(0, 1, ColorBgra8::WHITE)]);
+    let stream = StreamSignal::new();
+    let mut mem = UiMemory::new();
+    if let Ok(out) = Ui::<()>::try_run_frame(
+        &mut mem,
+        240,
+        200,
+        DPI_SCALE_100_Q8_8,
+        Theme::dark(),
+        &[],
+        2_000,
+        |ui| {
+            Panel::new().padding(4).show(ui, |ui| {
+                Label::new("static").show(ui);
+                Label::new(&label_sig).show(ui);
+                Button::new("cmd", ()).show(ui);
+                Button::new("trig", &trig).show(ui);
+                Button::new("act", &act).show(ui);
+                CheckBox::new("cb", &checked).show(ui);
+                RadioButton::new("r1", &radio, 1).show(ui);
+                RadioButton::new("r2", &radio, 2).show(ui);
+                Slider::new(&slider_val, 0..=100).step(5).show(ui);
+                ProgressBar::new(&slider_val, 0..=100)
+                    .show_percentage(true)
+                    .show(ui);
+                ScrollBar::vertical(&scroll_v, 200, 50).show(ui);
+                ScrollBar::horizontal(&scroll_h, 200, 50).show(ui);
+                StreamView::new(&stream)
+                    .scale_mode(StreamScaleMode::IntegerScale)
+                    .size(SizeSpec::fixed(32, 24))
+                    .show(ui);
+                let _ = black_box(TextBox::new(&tb_sig).show(ui));
+                let ta = TextArea::new(&doc).size(SizeSpec::fixed(120, 48)).show(ui);
+                let is_rect = matches!(
+                    ta.selection_mode,
+                    TextSelectionMode::RectangularBlock { .. }
+                );
+                acc = acc.wrapping_add(is_rect as u64);
+            });
+        },
+    ) {
+        acc = acc.wrapping_add(out.display_list.commands().len() as u64);
+    }
+    acc
+}
+
+fn probe_v04_app_clip_ime() -> u64 {
+    let tb = Signal::new(String::from("clip"));
+    let res = App::<_, ()>::new("clip-probe", 128, 64, tb)
+        .with_execution_policy(AsyncExecutionPolicy::SingleThreadCooperative)
+        .with_prefer_cpu_renderer(true)
+        .try_into_headless_session(|sig, ui| {
+            let _ = black_box(TextBox::new(sig).show(ui));
+        });
+    if let Ok(mut session) = res {
+        session.set_clipboard_text("probe-clip");
+        let _ = black_box(session.clipboard_text());
+        let _ = black_box(session.try_tick(1_000));
+        let _ = black_box(session.active_ime_cursor_rect());
+        let _ = black_box(session.last_ime_cursor_rect());
         black_box(session.rendered_frame_count())
     } else {
         0
@@ -270,6 +358,7 @@ pub extern "C" fn dotrs_gui_link_probe_run(seed: u32) -> u64 {
     }
 
     acc = acc.wrapping_add(probe_v03_runtime(seed));
+    acc = acc.wrapping_add(probe_v04_widgets(seed));
 
     #[cfg(feature = "gpu")]
     {
@@ -285,6 +374,7 @@ pub extern "C" fn dotrs_gui_link_probe_run(seed: u32) -> u64 {
         let _ = black_box(GuiPal::try_create_with_options(opts));
         let _ = black_box(GuiRenderer::try_create(GuiRendererConfig::new()));
         acc = acc.wrapping_add(black_box(probe_v03_app_link()));
+        acc = acc.wrapping_add(black_box(probe_v04_app_clip_ime()));
         #[cfg(feature = "gpu")]
         {
             let _ = black_box(GpuBackend::try_create(GpuBackendConfig::new()));

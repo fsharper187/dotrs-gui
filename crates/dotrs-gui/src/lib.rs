@@ -37,9 +37,16 @@ pub use crate::renderer::{
 };
 pub use crate::resources::{FontSlotId, ImageId, ResourceStore, StreamSlotId};
 pub use crate::ui::{
-    AnchorFlags, Border, BorderSpec, ControlCtx, ControlId, ControlResponse, IntoControlKey,
-    IntoUiAction, LayerId, Painter, Sense, Size, SizeSpec, StreamBindingRef, Theme, ThemeKind, Ui,
-    UiAction, UiCmd, UiFrameOutput, UiMemory, scale_logical_to_px, unscale_px_to_logical,
+    AnchorFlags, Border, BorderSpec, ControlCtx, ControlId, ControlResponse, FontCellMetrics,
+    IntoControlKey, IntoUiAction, LayerId, Painter, Sense, Size, SizeSpec, StreamBindingRef, Theme,
+    ThemeKind, Ui, UiAction, UiCmd, UiFrameOutput, UiMemory, scale_logical_to_px,
+    try_sync_stream_bindings, unscale_px_to_logical,
+};
+pub use crate::widgets::{
+    Button, CheckBox, Label, LabelAlignH, LabelText, Panel, PanelResponse, ProgressBar,
+    ProgressValue, RadioButton, ScrollBar, ScrollBarAxis, Slider, StreamScaleMode, StreamView,
+    TextArea, TextAreaDoc, TextAreaResponse, TextBox, TextBoxResponse, TextSelectionMode,
+    TextUndoStack,
 };
 
 pub mod app;
@@ -58,3 +65,4 @@ pub mod reactive;
 pub mod renderer;
 pub mod resources;
 pub mod ui;
+pub mod widgets;

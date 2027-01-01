@@ -1,6 +1,4 @@
-use alloc::boxed::Box;
 use alloc::vec::Vec;
-use core::any::Any;
 
 use dotrs_gui_pal::{KeyCode, KeyMod, MouseButton, PalEvent};
 
@@ -11,15 +9,10 @@ use crate::ui::layout::wheel_q8_to_px;
 use crate::ui::types::{
     ControlId, ControlResponse, HitRegion, HitTable, LayerId, Sense, rect_contains_point,
 };
+use crate::ui::widget_bridge::{DragPayload, WidgetBridgeMemory};
 
 const DBL_CLICK_US: u64 = 500_000;
 const DBL_CLICK_DIST: i64 = 4;
-
-struct DragPayload {
-    source: ControlId,
-    data: Box<dyn Any + Send + Sync>,
-    dropped: bool,
-}
 
 #[derive(Default)]
 pub(crate) struct FrameInput {
@@ -35,7 +28,7 @@ pub(crate) struct FrameInput {
     scroll_delta: PointPx,
     scroll_target: Option<ControlId>,
     scroll_pos: Option<PointPx>,
-    keys: Vec<(KeyCode, KeyMod, bool)>,
+    pub(crate) keys: Vec<(KeyCode, KeyMod, bool)>,
     pub(crate) text_inputs: Vec<char>,
 }
 
@@ -54,12 +47,13 @@ pub struct UiMemory {
     pointer_pos: Option<PointPx>,
     last_click: Option<(ControlId, u64, PointPx)>,
     pub(crate) modifiers: KeyMod,
-    drag_payload: Option<DragPayload>,
-    scroll_entries: Vec<(ControlId, PointPx, PointPx)>,
-    stream_slots: Vec<(SignalId, StreamSlotId)>,
-    next_stream_slot: u32,
+    pub(crate) drag_payload: Option<DragPayload>,
+    pub(crate) scroll_entries: Vec<(ControlId, PointPx, PointPx)>,
+    pub(crate) stream_slots: Vec<(SignalId, StreamSlotId)>,
+    pub(crate) next_stream_slot: u32,
     now_micros: u64,
     pub(crate) frame: FrameInput,
+    pub(crate) bridge: WidgetBridgeMemory,
 }
 
 impl UiMemory {
@@ -87,40 +81,7 @@ impl UiMemory {
         self.pointer_pos
     }
 
-    pub fn set_drag_payload<T: Send + Sync + 'static>(&mut self, source_id: ControlId, payload: T) {
-        self.drag_payload = Some(DragPayload {
-            source: source_id,
-            data: Box::new(payload),
-            dropped: false,
-        });
-    }
-
-    pub fn drag_payload<T: 'static>(&self) -> Option<&T> {
-        self.drag_payload.as_ref()?.data.downcast_ref::<T>()
-    }
-
-    pub fn drag_payload_source(&self) -> Option<ControlId> {
-        self.drag_payload.as_ref().map(|e| e.source)
-    }
-
-    pub fn has_drag_payload(&self) -> bool {
-        self.drag_payload.is_some()
-    }
-
-    pub fn take_dropped_payload<T: 'static>(&mut self) -> Option<T> {
-        let e = self.drag_payload.as_ref()?;
-        if !e.dropped || !e.data.is::<T>() {
-            return None;
-        }
-        self.drag_payload
-            .take()?
-            .data
-            .downcast::<T>()
-            .ok()
-            .map(|b| *b)
-    }
-
-    fn scroll_entry(&self, id: ControlId) -> (PointPx, PointPx) {
+    pub(crate) fn scroll_entry(&self, id: ControlId) -> (PointPx, PointPx) {
         self.scroll_entries
             .iter()
             .find(|(s, _, _)| *s == id)
@@ -136,7 +97,7 @@ impl UiMemory {
         self.upsert_scroll(id, offset, None);
     }
 
-    fn upsert_scroll(&mut self, id: ControlId, off: PointPx, max_b: Option<PointPx>) {
+    pub(crate) fn upsert_scroll(&mut self, id: ControlId, off: PointPx, max_b: Option<PointPx>) {
         if let Some((_, o, m)) = self.scroll_entries.iter_mut().find(|(s, _, _)| *s == id) {
             *o = off;
             if let Some(mb) = max_b {
@@ -146,62 +107,6 @@ impl UiMemory {
             self.scroll_entries
                 .push((id, off, max_b.unwrap_or_default()));
         }
-    }
-
-    pub(crate) fn prepare_scroll(
-        &self,
-        id: ControlId,
-        init: PointPx,
-        vp: RectPx,
-        clip: RectPx,
-    ) -> PointPx {
-        let d = self.scroll_delta_for_area(id, vp, clip);
-        let pm = self.scroll_entry(id).1;
-        let (rx, ry) = (init.x.saturating_add(d.x), init.y.saturating_add(d.y));
-        PointPx::new(
-            if pm.x > 0 {
-                rx.clamp(0, pm.x)
-            } else {
-                rx.max(0)
-            },
-            if pm.y > 0 {
-                ry.clamp(0, pm.y)
-            } else {
-                ry.max(0)
-            },
-        )
-    }
-
-    pub(crate) fn finish_scroll(
-        &mut self,
-        id: ControlId,
-        cur: PointPx,
-        vp: RectPx,
-        cnt: (u32, u32),
-    ) -> PointPx {
-        let mb = PointPx::new(
-            cnt.0.saturating_sub(vp.width).min(i32::MAX as u32) as i32,
-            cnt.1.saturating_sub(vp.height).min(i32::MAX as u32) as i32,
-        );
-        let c = PointPx::new(cur.x.clamp(0, mb.x), cur.y.clamp(0, mb.y));
-        self.upsert_scroll(id, c, Some(mb));
-        c
-    }
-
-    pub(crate) fn take_stream_slot_table(&mut self) -> (Vec<(SignalId, StreamSlotId)>, u32) {
-        (
-            core::mem::take(&mut self.stream_slots),
-            self.next_stream_slot.max(1),
-        )
-    }
-
-    pub(crate) fn restore_stream_slot_table(
-        &mut self,
-        slots: Vec<(SignalId, StreamSlotId)>,
-        next: u32,
-    ) {
-        self.stream_slots = slots;
-        self.next_stream_slot = next.max(1);
     }
 
     pub(crate) fn begin_frame(&mut self, events: &[PalEvent], now_micros: u64, dpi_q8_8: u16) {
@@ -214,6 +119,7 @@ impl UiMemory {
         }
         self.now_micros = now_micros;
         self.frame = FrameInput::default();
+        self.bridge.begin_frame();
         for ev in events {
             self.process_event(*ev, dpi_q8_8);
         }
@@ -320,8 +226,12 @@ impl UiMemory {
         self.pointer_pos = Some(pos);
         let fb = self.prev_hits.is_empty();
         match (btn, down) {
-            (MouseButton::Left, true) if fb => self.frame.pend_left.0 = Some(pos),
+            (MouseButton::Left, true) if fb => {
+                self.bridge.press_pos_px = Some(pos);
+                self.frame.pend_left.0 = Some(pos);
+            }
             (MouseButton::Left, true) => {
+                self.bridge.press_pos_px = Some(pos);
                 match self.resolve_hit(pos, Sense::CLICK | Sense::DRAG | Sense::KEY_FOCUS) {
                     Some((id, sense, eff)) => {
                         self.focused_id = sense.contains(Sense::KEY_FOCUS).then_some(id);
@@ -577,7 +487,7 @@ impl UiMemory {
         resp
     }
 
-    fn scroll_delta_for_area(&self, id: ControlId, vp: RectPx, clip: RectPx) -> PointPx {
+    pub(crate) fn scroll_delta_for_area(&self, id: ControlId, vp: RectPx, clip: RectPx) -> PointPx {
         if self.frame.scroll_delta == PointPx::default() {
             return PointPx::default();
         }

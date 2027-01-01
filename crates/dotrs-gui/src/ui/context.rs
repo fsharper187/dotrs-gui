@@ -4,6 +4,8 @@ use dotrs_gui_pal::{CursorIcon, KeyCode, KeyMod, PalEvent};
 
 use crate::color::{PointPx, RectPx};
 use crate::error::GuiResult;
+use crate::reactive::SignalId;
+use crate::resources::{ResourceStore, StreamSlotId};
 use crate::ui::input_state::UiMemory;
 use crate::ui::layout::{LayoutDir, LayoutNode, LayoutStack, scale_logical_to_px};
 use crate::ui::painter::{LayeredPaintRecorder, Painter};
@@ -19,16 +21,17 @@ const ROOT_SCOPE_SALT: u64 = 0x517C_C1B7_2722_0A95;
 
 /// `Ui::control` 閉包内で公開コントロール自身が状態判定・アクション発火・DnD を行うための文脈。
 pub struct ControlCtx<'a, C: UiCmd> {
-    memory: &'a mut UiMemory,
+    pub(crate) memory: &'a mut UiMemory,
     emitted_cmds: &'a mut Vec<C>,
     requested_cursor: &'a mut CursorIcon,
     ime_spot_px: &'a mut Option<RectPx>,
     needs_repaint: &'a mut bool,
     theme: &'a Theme,
     dpi_scale_q8_8: u16,
-    resp: ControlResponse,
+    pub(crate) resp: ControlResponse,
     clip_rect: RectPx,
     eff_rect: Option<RectPx>,
+    pub(crate) resources: Option<&'a ResourceStore>,
 }
 
 impl<'a, C: UiCmd> ControlCtx<'a, C> {
@@ -215,7 +218,7 @@ impl<'a, C: UiCmd> ControlCtx<'a, C> {
 /// 公開コントロール自作基盤・整数レイアウト・4 段 Z レイヤを統合するフレーム構築文脈。
 pub struct Ui<'m, C: UiCmd = ()> {
     pub(crate) memory: &'m mut UiMemory,
-    recorder: LayeredPaintRecorder,
+    pub(crate) recorder: LayeredPaintRecorder,
     emitted_cmds: Vec<C>,
     requested_cursor: CursorIcon,
     ime_spot_px: Option<RectPx>,
@@ -227,6 +230,7 @@ pub struct Ui<'m, C: UiCmd = ()> {
     pub(crate) current_layer: LayerId,
     pub(crate) disabled: bool,
     pub(crate) layout: LayoutStack,
+    pub(crate) resources: Option<&'m ResourceStore>,
 }
 
 impl<'m, C: UiCmd> Ui<'m, C> {
@@ -240,6 +244,35 @@ impl<'m, C: UiCmd> Ui<'m, C> {
         theme: Theme,
         events: &[PalEvent],
         now_micros: u64,
+        build_view: F,
+    ) -> GuiResult<UiFrameOutput<C>>
+    where
+        F: FnOnce(&mut Ui<C>),
+    {
+        Self::try_run_frame_with_resources(
+            memory,
+            width_px,
+            height_px,
+            dpi_scale_q8_8,
+            theme,
+            events,
+            now_micros,
+            None,
+            build_view,
+        )
+    }
+
+    /// `ResourceStore` 参照付きで 1 フレーム分の UI 構築と `DisplayList` 生成を行います。
+    #[allow(clippy::too_many_arguments)]
+    pub fn try_run_frame_with_resources<F>(
+        memory: &'m mut UiMemory,
+        width_px: u32,
+        height_px: u32,
+        dpi_scale_q8_8: u16,
+        theme: Theme,
+        events: &[PalEvent],
+        now_micros: u64,
+        resources: Option<&'m ResourceStore>,
         build_view: F,
     ) -> GuiResult<UiFrameOutput<C>>
     where
@@ -273,6 +306,7 @@ impl<'m, C: UiCmd> Ui<'m, C> {
             current_layer: LayerId::Base,
             disabled: false,
             layout: LayoutStack::new(screen_rect),
+            resources,
         };
         build_view(&mut ui);
 
@@ -463,6 +497,7 @@ impl<'m, C: UiCmd> Ui<'m, C> {
             resp,
             clip_rect,
             eff_rect,
+            resources: self.resources,
         };
         let mut painter = Painter::new(&mut self.recorder, self.current_layer, clip_rect);
         build(&mut ctx, &mut painter);
@@ -483,5 +518,23 @@ impl<'m, C: UiCmd> Ui<'m, C> {
         if let Some(cur) = self.layout.current_mut() {
             cur.track_rect(rect);
         }
+    }
+}
+
+impl UiMemory {
+    pub(crate) fn take_stream_slot_table(&mut self) -> (Vec<(SignalId, StreamSlotId)>, u32) {
+        (
+            core::mem::take(&mut self.stream_slots),
+            self.next_stream_slot.max(1),
+        )
+    }
+
+    pub(crate) fn restore_stream_slot_table(
+        &mut self,
+        slots: Vec<(SignalId, StreamSlotId)>,
+        next: u32,
+    ) {
+        self.stream_slots = slots;
+        self.next_stream_slot = next.max(1);
     }
 }

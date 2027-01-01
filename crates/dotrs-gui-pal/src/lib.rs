@@ -9,6 +9,7 @@ extern crate alloc;
 pub use crate::bare_metal::{
     BareMetalDisplayInfo, BareMetalGuiDriver, registered_gui_driver, try_register_gui_driver,
 };
+pub use crate::clip_ime::ImeCursorRectPx;
 pub use crate::error::{PalError, PalErrorKind, PalResult};
 pub use crate::event::{KeyCode, KeyMod, MouseButton, PalEvent};
 pub use crate::types::{
@@ -18,6 +19,7 @@ pub use crate::types::{
 };
 
 pub mod bare_metal;
+pub mod clip_ime;
 pub mod error;
 pub mod event;
 pub mod headless;
@@ -43,13 +45,18 @@ mod linux_xcb_window;
 #[cfg(target_os = "uefi")]
 mod uefi_gop;
 #[cfg(target_os = "windows")]
+mod win32_clip_ime;
+#[cfg(target_os = "windows")]
+#[allow(dead_code)]
 mod win32_ffi;
 #[cfg(target_os = "windows")]
+#[allow(dead_code)]
 mod win32_window;
 
 use alloc::string::String;
 
 use crate::bare_metal::BareMetalPal;
+use crate::clip_ime::PalClipImeState;
 use crate::headless::HeadlessPal;
 
 enum PalInner {
@@ -67,18 +74,44 @@ enum PalInner {
 pub struct GuiPal {
     kind: PalBackendKind,
     inner: PalInner,
+    clip_ime: PalClipImeState,
+    #[cfg(target_os = "windows")]
+    win32_clip_ime: win32_clip_ime::Win32ClipIme,
 }
 
 impl GuiPal {
+    fn from_inner(kind: PalBackendKind, inner: PalInner) -> Self {
+        Self {
+            kind,
+            inner,
+            clip_ime: PalClipImeState::new(),
+            #[cfg(target_os = "windows")]
+            win32_clip_ime: win32_clip_ime::Win32ClipIme::new(),
+        }
+    }
+
+    fn is_window_alive_inner(inner: &PalInner, window: PalWindowId) -> bool {
+        match inner {
+            #[cfg(target_os = "windows")]
+            PalInner::Win32(p) => p.is_window_alive(window),
+            #[cfg(target_os = "linux")]
+            PalInner::Linux(p) => p.is_window_alive(window),
+            PalInner::Headless(p) => p.is_window_alive(window),
+            #[cfg(target_os = "uefi")]
+            PalInner::UefiGop(p) => p.is_window_alive(window),
+            PalInner::BareMetal(p) => p.is_window_alive(window),
+        }
+    }
+
     /// 現在のターゲットに最適なバックエンドで初期化します。
     pub fn try_create_default() -> PalResult<Self> {
         #[cfg(target_os = "windows")]
         {
             let win32 = win32_window::Win32Pal::try_create()?;
-            Ok(Self {
-                kind: PalBackendKind::Win32,
-                inner: PalInner::Win32(win32),
-            })
+            Ok(Self::from_inner(
+                PalBackendKind::Win32,
+                PalInner::Win32(win32),
+            ))
         }
         #[cfg(target_os = "linux")]
         {
@@ -91,10 +124,10 @@ impl GuiPal {
         #[cfg(target_os = "none")]
         {
             let bm = BareMetalPal::try_create()?;
-            Ok(Self {
-                kind: PalBackendKind::BareMetal,
-                inner: PalInner::BareMetal(bm),
-            })
+            Ok(Self::from_inner(
+                PalBackendKind::BareMetal,
+                PalInner::BareMetal(bm),
+            ))
         }
         #[cfg(not(any(
             target_os = "windows",
@@ -117,10 +150,7 @@ impl GuiPal {
         #[cfg(target_os = "linux")]
         {
             let lp = linux_dispatch::LinuxPal::try_create(opts)?;
-            Ok(Self {
-                kind: lp.backend_kind(),
-                inner: PalInner::Linux(lp),
-            })
+            Ok(Self::from_inner(lp.backend_kind(), PalInner::Linux(lp)))
         }
         #[cfg(not(target_os = "linux"))]
         {
@@ -139,10 +169,10 @@ impl GuiPal {
 
     /// 全ターゲット共通で利用可能なインメモリ `HeadlessPal` を生成します。
     pub fn create_headless(default_dpi_q8_8: u16) -> Self {
-        Self {
-            kind: PalBackendKind::Headless,
-            inner: PalInner::Headless(HeadlessPal::new(default_dpi_q8_8)),
-        }
+        Self::from_inner(
+            PalBackendKind::Headless,
+            PalInner::Headless(HeadlessPal::new(default_dpi_q8_8)),
+        )
     }
 
     /// UEFI Boot Services 有効期間中に GOP スナップショットを確定して初期化します。
@@ -150,10 +180,10 @@ impl GuiPal {
         #[cfg(target_os = "uefi")]
         {
             let gop = uefi_gop::UefiGopPal::try_create()?;
-            Ok(Self {
-                kind: PalBackendKind::UefiGop,
-                inner: PalInner::UefiGop(gop),
-            })
+            Ok(Self::from_inner(
+                PalBackendKind::UefiGop,
+                PalInner::UefiGop(gop),
+            ))
         }
         #[cfg(not(target_os = "uefi"))]
         {
@@ -164,10 +194,10 @@ impl GuiPal {
     /// 登録済み `BareMetalGuiDriver` から `BareMetal` バックエンドを生成します。
     pub fn try_create_bare_metal() -> PalResult<Self> {
         let bm = BareMetalPal::try_create()?;
-        Ok(Self {
-            kind: PalBackendKind::BareMetal,
-            inner: PalInner::BareMetal(bm),
-        })
+        Ok(Self::from_inner(
+            PalBackendKind::BareMetal,
+            PalInner::BareMetal(bm),
+        ))
     }
 
     /// 稼働中バックエンド種別を返します。
@@ -179,7 +209,13 @@ impl GuiPal {
     pub fn try_create_window(&mut self, desc: &WindowDescriptor<'_>) -> PalResult<PalWindowId> {
         match &mut self.inner {
             #[cfg(target_os = "windows")]
-            PalInner::Win32(p) => p.try_create_window(desc),
+            PalInner::Win32(p) => {
+                let id = p.try_create_window(desc)?;
+                if let Ok(RawSurfaceToken::Win32 { hwnd, .. }) = p.try_raw_surface_token(id) {
+                    self.win32_clip_ime.record_window_hwnd(id, hwnd);
+                }
+                Ok(id)
+            }
             #[cfg(target_os = "linux")]
             PalInner::Linux(p) => p.try_create_window(desc),
             PalInner::Headless(p) => p.try_create_window(desc),
@@ -193,28 +229,26 @@ impl GuiPal {
     pub fn try_destroy_window(&mut self, window: PalWindowId) -> PalResult<()> {
         match &mut self.inner {
             #[cfg(target_os = "windows")]
-            PalInner::Win32(p) => p.try_destroy_window(window),
+            PalInner::Win32(p) => p.try_destroy_window(window)?,
             #[cfg(target_os = "linux")]
-            PalInner::Linux(p) => p.try_destroy_window(window),
-            PalInner::Headless(p) => p.try_destroy_window(window),
+            PalInner::Linux(p) => p.try_destroy_window(window)?,
+            PalInner::Headless(p) => p.try_destroy_window(window)?,
             #[cfg(target_os = "uefi")]
-            PalInner::UefiGop(p) => p.try_destroy_window(window),
-            PalInner::BareMetal(p) => p.try_destroy_window(window),
+            PalInner::UefiGop(p) => p.try_destroy_window(window)?,
+            PalInner::BareMetal(p) => p.try_destroy_window(window)?,
         }
+        let inner = &self.inner;
+        self.clip_ime
+            .retain_alive(|w| Self::is_window_alive_inner(inner, w));
+        #[cfg(target_os = "windows")]
+        self.win32_clip_ime
+            .retain_alive(|w| Self::is_window_alive_inner(inner, w));
+        Ok(())
     }
 
     /// ウィンドウ識別子が現在生存中かを返します。
     pub fn is_window_alive(&self, window: PalWindowId) -> bool {
-        match &self.inner {
-            #[cfg(target_os = "windows")]
-            PalInner::Win32(p) => p.is_window_alive(window),
-            #[cfg(target_os = "linux")]
-            PalInner::Linux(p) => p.is_window_alive(window),
-            PalInner::Headless(p) => p.is_window_alive(window),
-            #[cfg(target_os = "uefi")]
-            PalInner::UefiGop(p) => p.is_window_alive(window),
-            PalInner::BareMetal(p) => p.is_window_alive(window),
-        }
+        Self::is_window_alive_inner(&self.inner, window)
     }
 
     /// ウィンドウのクライアントサイズと DPI スケールを返します。
@@ -346,30 +380,54 @@ impl GuiPal {
 
     /// クリップボード文字列を取得します。
     pub fn try_clipboard_text(&mut self) -> PalResult<Option<String>> {
-        match &mut self.inner {
+        let res = match &mut self.inner {
             #[cfg(target_os = "windows")]
-            PalInner::Win32(p) => p.try_clipboard_text(),
+            PalInner::Win32(_) => {
+                let owner = self.win32_clip_ime.owner_hwnd();
+                self.win32_clip_ime.try_read_utf8(owner)
+            }
             #[cfg(target_os = "linux")]
             PalInner::Linux(p) => p.try_clipboard_text(),
-            PalInner::Headless(p) => p.try_clipboard_text(),
+            PalInner::Headless(p) => return p.try_clipboard_text(),
             #[cfg(target_os = "uefi")]
             PalInner::UefiGop(p) => p.try_clipboard_text(),
             PalInner::BareMetal(p) => p.try_clipboard_text(),
+        };
+        match res {
+            Ok(val) => Ok(val),
+            Err(_) => Ok(self.clip_ime.fallback_clipboard()),
         }
     }
 
     /// クリップボード文字列を設定します。
     pub fn try_set_clipboard_text(&mut self, text: &str) -> PalResult<()> {
-        match &mut self.inner {
+        self.clip_ime.validate_clipboard_text(text)?;
+        self.clip_ime.set_fallback(text);
+        let res = match &mut self.inner {
             #[cfg(target_os = "windows")]
-            PalInner::Win32(p) => p.try_set_clipboard_text(text),
+            PalInner::Win32(_) => {
+                let owner = self.win32_clip_ime.owner_hwnd();
+                self.win32_clip_ime.try_write_utf8(owner, text)
+            }
             #[cfg(target_os = "linux")]
             PalInner::Linux(p) => p.try_set_clipboard_text(text),
-            PalInner::Headless(p) => p.try_set_clipboard_text(text),
+            PalInner::Headless(p) => {
+                p.try_set_clipboard_text(text)?;
+                self.clip_ime.set_os_synced(true);
+                return Ok(());
+            }
             #[cfg(target_os = "uefi")]
-            PalInner::UefiGop(p) => p.try_set_clipboard_text(text),
-            PalInner::BareMetal(p) => p.try_set_clipboard_text(text),
-        }
+            PalInner::UefiGop(p) => match p.try_set_clipboard_text(text) {
+                Err(e) if e.kind() != PalErrorKind::Unsupported => return Err(e),
+                other => other,
+            },
+            PalInner::BareMetal(p) => match p.try_set_clipboard_text(text) {
+                Err(e) if e.kind() != PalErrorKind::Unsupported => return Err(e),
+                other => other,
+            },
+        };
+        self.clip_ime.set_os_synced(res.is_ok());
+        Ok(())
     }
 
     /// カーソルアイコンを設定します。
@@ -395,16 +453,32 @@ impl GuiPal {
         w: u32,
         h: u32,
     ) -> PalResult<()> {
+        let rect = ImeCursorRectPx::new(x, y, w, h);
         match &mut self.inner {
             #[cfg(target_os = "windows")]
-            PalInner::Win32(p) => p.try_set_ime_cursor_rect(window, x, y, w, h),
+            PalInner::Win32(p) => {
+                let token = p.try_raw_surface_token(window)?;
+                if let RawSurfaceToken::Win32 { hwnd, .. } = token {
+                    self.win32_clip_ime.set_ime_cursor_rect(hwnd, rect)?;
+                }
+            }
             #[cfg(target_os = "linux")]
-            PalInner::Linux(p) => p.try_set_ime_cursor_rect(window, x, y, w, h),
-            PalInner::Headless(p) => p.try_set_ime_cursor_rect(window, x, y, w, h),
+            PalInner::Linux(p) => p.try_set_ime_cursor_rect(window, x, y, w, h)?,
+            PalInner::Headless(p) => p.try_set_ime_cursor_rect(window, x, y, w, h)?,
             #[cfg(target_os = "uefi")]
-            PalInner::UefiGop(p) => p.try_set_ime_cursor_rect(window, x, y, w, h),
-            PalInner::BareMetal(p) => p.try_set_ime_cursor_rect(window, x, y, w, h),
+            PalInner::UefiGop(p) => p.try_set_ime_cursor_rect(window, x, y, w, h)?,
+            PalInner::BareMetal(p) => p.try_set_ime_cursor_rect(window, x, y, w, h)?,
         }
+        self.clip_ime.record_ime_rect(window, rect);
+        Ok(())
+    }
+
+    /// 指定ウィンドウ（生存中）へ直近に設定された IME 物理矩形を返します。
+    pub fn last_ime_cursor_rect(&self, window: PalWindowId) -> Option<ImeCursorRectPx> {
+        if !self.is_window_alive(window) {
+            return None;
+        }
+        self.clip_ime.last_ime_rect(window)
     }
 
     /// `Headless` モード時にウィンドウの保持ピクセル（BGRA8）を読み取ります。

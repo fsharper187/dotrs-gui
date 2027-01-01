@@ -70,6 +70,8 @@ pub(crate) struct SessionFrameState {
     pub(crate) dpi_scale_q8_8: u16,
     pub(crate) last_cursor: CursorIcon,
     pub(crate) last_ime_spot: Option<RectPx>,
+    pub(crate) active_ime_spot: Option<RectPx>,
+    pub(crate) last_notified_ime_spot: Option<RectPx>,
 }
 
 impl SessionFrameState {
@@ -91,6 +93,8 @@ impl SessionFrameState {
             dpi_scale_q8_8: dpi,
             last_cursor: CursorIcon::Arrow,
             last_ime_spot: None,
+            active_ime_spot: None,
+            last_notified_ime_spot: None,
         }
     }
 
@@ -266,35 +270,113 @@ pub(crate) fn apply_cursor_and_ime(
     ime_spot: Option<RectPx>,
     last_cursor: &mut CursorIcon,
     last_ime_spot: &mut Option<RectPx>,
+    last_notified_ime_spot: &mut Option<RectPx>,
 ) {
     if cursor != *last_cursor {
         let _ = pal.try_set_cursor_icon(main_window, cursor);
         *last_cursor = cursor;
     }
     if ime_spot != *last_ime_spot {
-        if let Some(rect) = ime_spot {
-            let _ =
-                pal.try_set_ime_cursor_rect(main_window, rect.x, rect.y, rect.width, rect.height);
+        if let Some(rect) = ime_spot
+            && pal
+                .try_set_ime_cursor_rect(main_window, rect.x, rect.y, rect.width, rect.height)
+                .is_ok()
+        {
+            *last_notified_ime_spot = Some(rect);
         }
         *last_ime_spot = ime_spot;
     }
 }
 
 fn ensure_stream_slot_exists(
-    resources: &mut ResourceStore,
+    store: &mut ResourceStore,
     target_slot: StreamSlotId,
     width_px: u32,
     height_px: u32,
 ) -> GuiResult<()> {
     let init_w = width_px.max(1);
     let init_h = height_px.max(1);
-    while resources.stream(target_slot).is_none() {
-        let created = resources.try_create_stream_slot(init_w, init_h)?;
+    while store.stream(target_slot).is_none() {
+        let created = store.try_create_stream_slot(init_w, init_h)?;
         if created.0 >= target_slot.0 {
             break;
         }
     }
     Ok(())
+}
+
+/// 単一の `StreamBindingRef` を `last_gen` 基準で `ResourceStore` へ同期し、新世代を返します。
+pub(crate) fn sync_single_stream_binding(
+    binding: &StreamBindingRef,
+    last_gen: u64,
+    store: &mut ResourceStore,
+) -> GuiResult<u64> {
+    let slot_id = binding.assigned_slot;
+    binding
+        .signal
+        .with_sync_view(last_gen, |current_gen, view| -> GuiResult<u64> {
+            match view {
+                StreamSyncView::Empty | StreamSyncView::UpToDate => Ok(last_gen),
+                StreamSyncView::Full {
+                    width_px,
+                    height_px,
+                    pixels_bgra8,
+                } => {
+                    ensure_stream_slot_exists(store, slot_id, width_px, height_px)?;
+                    store.try_update_stream_full(slot_id, width_px, height_px, pixels_bgra8)?;
+                    Ok(current_gen)
+                }
+                StreamSyncView::Partial {
+                    width_px,
+                    height_px,
+                    full_pixels_bgra8,
+                    stride_bytes,
+                    dirty_rects,
+                } => {
+                    ensure_stream_slot_exists(store, slot_id, width_px, height_px)?;
+                    let dim_mismatch = store
+                        .stream(slot_id)
+                        .is_none_or(|d| d.width != width_px || d.height != height_px);
+                    if dim_mismatch {
+                        store.try_update_stream_full(
+                            slot_id,
+                            width_px,
+                            height_px,
+                            full_pixels_bgra8,
+                        )?;
+                        return Ok(current_gen);
+                    }
+                    let stride_usize = stride_bytes as usize;
+                    for rect in dirty_rects {
+                        let Some(clipped) = rect.clip_to(width_px, height_px) else {
+                            continue;
+                        };
+                        let start_opt =
+                            (clipped.y as usize)
+                                .checked_mul(stride_usize)
+                                .and_then(|row_off| {
+                                    (clipped.x as usize)
+                                        .checked_mul(4)
+                                        .and_then(|x_off| row_off.checked_add(x_off))
+                                });
+                        if let Some(start) = start_opt
+                            && let Some(src_slice) = full_pixels_bgra8.get(start..)
+                        {
+                            store.try_update_stream_rect(
+                                slot_id,
+                                clipped.x,
+                                clipped.y,
+                                clipped.width,
+                                clipped.height,
+                                src_slice,
+                                stride_bytes,
+                            )?;
+                        }
+                    }
+                    Ok(current_gen)
+                }
+            }
+        })
 }
 
 /// `StreamSignal` の全体／部分矩形更新を `ResourceStore` の `StreamSlotId` へ同期します。
@@ -319,76 +401,7 @@ pub(crate) fn sync_streams(
                 idx
             });
         let last_gen = entries.get(entry_idx).map_or(0, |e| e.last_synced_gen);
-        let new_gen =
-            binding
-                .signal
-                .with_sync_view(last_gen, |current_gen, view| -> GuiResult<u64> {
-                    match view {
-                        StreamSyncView::Empty | StreamSyncView::UpToDate => Ok(last_gen),
-                        StreamSyncView::Full {
-                            width_px,
-                            height_px,
-                            pixels_bgra8,
-                        } => {
-                            ensure_stream_slot_exists(resources, slot_id, width_px, height_px)?;
-                            resources.try_update_stream_full(
-                                slot_id,
-                                width_px,
-                                height_px,
-                                pixels_bgra8,
-                            )?;
-                            Ok(current_gen)
-                        }
-                        StreamSyncView::Partial {
-                            width_px,
-                            height_px,
-                            full_pixels_bgra8,
-                            stride_bytes,
-                            dirty_rects,
-                        } => {
-                            ensure_stream_slot_exists(resources, slot_id, width_px, height_px)?;
-                            let dim_mismatch = resources
-                                .stream(slot_id)
-                                .is_none_or(|d| d.width != width_px || d.height != height_px);
-                            if dim_mismatch {
-                                resources.try_update_stream_full(
-                                    slot_id,
-                                    width_px,
-                                    height_px,
-                                    full_pixels_bgra8,
-                                )?;
-                                return Ok(current_gen);
-                            }
-                            let stride_usize = stride_bytes as usize;
-                            for rect in dirty_rects {
-                                let Some(clipped) = rect.clip_to(width_px, height_px) else {
-                                    continue;
-                                };
-                                let start_opt = (clipped.y as usize)
-                                    .checked_mul(stride_usize)
-                                    .and_then(|row_off| {
-                                        (clipped.x as usize)
-                                            .checked_mul(4)
-                                            .and_then(|x_off| row_off.checked_add(x_off))
-                                    });
-                                if let Some(start) = start_opt
-                                    && let Some(src_slice) = full_pixels_bgra8.get(start..)
-                                {
-                                    resources.try_update_stream_rect(
-                                        slot_id,
-                                        clipped.x,
-                                        clipped.y,
-                                        clipped.width,
-                                        clipped.height,
-                                        src_slice,
-                                        stride_bytes,
-                                    )?;
-                                }
-                            }
-                            Ok(current_gen)
-                        }
-                    }
-                })?;
+        let new_gen = sync_single_stream_binding(binding, last_gen, resources)?;
         if let Some(entry) = entries.get_mut(entry_idx) {
             entry.last_synced_gen = new_gen;
         }

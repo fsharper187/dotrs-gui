@@ -7,3 +7,5 @@ pub use crate::app::runtime::{App, AppSession};
 pub mod executor;
 pub mod frame_tap;
 pub mod runtime;
+
+mod clip_ime_sync;

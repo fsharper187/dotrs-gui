@@ -13,10 +13,15 @@ mod pixel_parity_tests;
 mod test_cpu;
 mod test_dl;
 mod test_pal;
+mod text_area_tests;
+mod text_editor_ime_clip_tests;
 mod v03_app_async;
 mod v03_control_layer;
 mod v03_layout_render;
 mod v03_reactive;
+mod widgets_app_parity_tests;
+mod widgets_basic_tests;
+mod widgets_range_stream_tests;
 
 use alloc::format;
 use dotrs::System::Console;
@@ -118,6 +123,11 @@ fn suite_main() -> i32 {
     run_group(v03_app_async::CASES, &mut passed, &mut total);
     run_group(v03_control_layer::CASES, &mut passed, &mut total);
     run_group(v03_layout_render::CASES, &mut passed, &mut total);
+    run_group(widgets_basic_tests::CASES, &mut passed, &mut total);
+    run_group(widgets_range_stream_tests::CASES, &mut passed, &mut total);
+    run_group(text_editor_ime_clip_tests::CASES, &mut passed, &mut total);
+    run_group(text_area_tests::CASES, &mut passed, &mut total);
+    run_group(widgets_app_parity_tests::CASES, &mut passed, &mut total);
 
     Console::write_line(&format!("[SUITE] {passed}/{total} passed"));
     if passed == total && total >= 32 { 0 } else { 1 }

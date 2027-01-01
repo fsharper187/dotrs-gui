@@ -9,11 +9,11 @@ use dotrs_gui_pal::{
     GuiPal, PalBackendKind, PalEvent, PalWindowId, WindowDescriptor, WindowVisibility,
 };
 
+use crate::app::clip_ime_sync;
 use crate::app::executor::{AppAsyncExecutor, BoxedAppFuture, RuntimeWakeFlag};
 use crate::app::frame_tap::{
     AppConfig, AsyncExecutionPolicy, FrameCaptureTap, FrameRenderState, LoopMode,
-    SessionFrameState, StreamSlotEntry, apply_cursor_and_ime, drain_pal_events,
-    render_and_present_frame, sync_streams,
+    SessionFrameState, StreamSlotEntry, drain_pal_events, render_and_present_frame, sync_streams,
 };
 use crate::error::GuiResult;
 use crate::reactive::{
@@ -247,16 +247,16 @@ where
     view: ViewFn<M, C>,
     bindings: Vec<ActionBinding<M>>,
     cmd_handlers: Vec<CmdHandler<M, C>>,
-    pal: GuiPal,
-    main_window: PalWindowId,
+    pub(crate) pal: GuiPal,
+    pub(crate) main_window: PalWindowId,
     renderer: GuiRenderer,
     resources: ResourceStore,
     stream_entries: Vec<StreamSlotEntry>,
-    memory: UiMemory,
+    pub(crate) memory: UiMemory,
     executor: AppAsyncExecutor,
     wake_flag: Arc<RuntimeWakeFlag>,
     wake_reg_id: WakeRegistrationId,
-    state: SessionFrameState,
+    pub(crate) state: SessionFrameState,
     capture_tap: Option<Box<dyn FrameCaptureTap>>,
     pending_events: Vec<PalEvent>,
     last_readback_bgra8: Vec<u8>,
@@ -317,9 +317,10 @@ where
         }
 
         let epoch_before_view = reactive_dirty_epoch();
+        clip_ime_sync::pull_clipboard_from_pal(&mut self.pal, &mut self.memory);
         let model_ref = &self.model;
         let view_fn = &mut self.view;
-        let output = Ui::try_run_frame(
+        let output = Ui::try_run_frame_with_resources(
             &mut self.memory,
             self.state.width_px,
             self.state.height_px,
@@ -327,15 +328,16 @@ where
             self.state.theme,
             events.as_slice(),
             now_micros,
+            Some(&self.resources),
             |ui| (view_fn)(model_ref, ui),
         )?;
-        apply_cursor_and_ime(
+        clip_ime_sync::sync_after_view(
             &mut self.pal,
             self.main_window,
+            &mut self.memory,
+            &mut self.state,
             output.requested_cursor,
             output.ime_spot_px,
-            &mut self.state.last_cursor,
-            &mut self.state.last_ime_spot,
         );
         self.state.needs_repaint_next_frame = output.needs_repaint;
         self.state.last_rendered_epoch = epoch_before_view;
