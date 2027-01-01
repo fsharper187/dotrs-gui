@@ -13,6 +13,10 @@ mod pixel_parity_tests;
 mod test_cpu;
 mod test_dl;
 mod test_pal;
+mod v03_app_async;
+mod v03_control_layer;
+mod v03_layout_render;
+mod v03_reactive;
 
 use alloc::format;
 use dotrs::System::Console;
@@ -110,6 +114,10 @@ fn suite_main() -> i32 {
         run_group(pixel_parity_tests::CASES, &mut passed, &mut total);
     }
     run_group(fallback_pal_tests::CASES, &mut passed, &mut total);
+    run_group(v03_reactive::CASES, &mut passed, &mut total);
+    run_group(v03_app_async::CASES, &mut passed, &mut total);
+    run_group(v03_control_layer::CASES, &mut passed, &mut total);
+    run_group(v03_layout_render::CASES, &mut passed, &mut total);
 
     Console::write_line(&format!("[SUITE] {passed}/{total} passed"));
     if passed == total && total >= 32 { 0 } else { 1 }

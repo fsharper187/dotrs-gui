@@ -16,9 +16,11 @@ use dotrs_font::{
     DfntBuilder, FontLicenseTag, FontMetrics, HmtxEntry, OutlineSegment, PixelFormat, WidthProfile,
 };
 use dotrs_gui::{
-    ActiveBackendKind, ColorBgra8, CpuBackend, DisplayList, DisplayListBuilder, DisplayListQuota,
-    DlGlyphInstance, DlSrcRect, FontSlotId, GuiRenderer, OcclusionCuller, PointPx, RectPx,
-    ResourceStore,
+    ActiveBackendKind, AnchorFlags, App, AsyncAction, AsyncExecutionPolicy, BorderSpec, ColorBgra8,
+    CpuBackend, DisplayList, DisplayListBuilder, DisplayListQuota, DlGlyphInstance, DlSrcRect,
+    FontSlotId, FrameCaptureInfo, FrameCaptureTap, GuiRenderer, LayerId, LoopMode, OcclusionCuller,
+    PointPx, RectPx, ResourceStore, Select2Choice, Sense, Signal, SizeSpec, StreamSignal,
+    TextColorSpan, TextDoc, Theme, Trigger, Ui, UiMemory,
 };
 use dotrs_gui_pal::{
     BareMetalDisplayInfo, BareMetalGuiDriver, CursorIcon, DPI_SCALE_100_Q8_8, GuiPal, PalEvent,
@@ -327,6 +329,191 @@ fn prepare_resources()
     Ok((resources, img_id, stream_id))
 }
 
+struct NullCaptureTap;
+
+impl FrameCaptureTap for NullCaptureTap {
+    fn on_frame_presented(&mut self, info: &FrameCaptureInfo, px: Option<&[u8]>) {
+        let _ = black_box((info.pts_micros, px.map_or(0, |s| s.len())));
+    }
+}
+
+#[derive(Clone)]
+struct V03Model {
+    start: Trigger,
+    alt: Trigger,
+    act: AsyncAction,
+    done: Signal<u32>,
+    split_w: Signal<i32>,
+    stream: StreamSignal,
+    doc: TextDoc,
+}
+
+fn run_v03_cooperative_e2e(
+    img_id: dotrs_gui::ImageId,
+    slot_id: dotrs_gui::StreamSlotId,
+    policy: AsyncExecutionPolicy,
+    probe_all: bool,
+) -> Result<(), &'static str> {
+    let model = V03Model {
+        start: Trigger::new(),
+        alt: Trigger::new(),
+        act: AsyncAction::new(),
+        done: Signal::new(0),
+        split_w: Signal::new(48),
+        stream: StreamSignal::new(),
+        doc: TextDoc::from_text("v03"),
+    };
+    let full = fill_solid_bgra8(4, 4, ColorBgra8::from_rgb(30, 120, 220));
+    model
+        .stream
+        .submit_bgra8(4, 4, &full)
+        .map_err(|_| "v03 stream full failed")?;
+    let patch = fill_solid_bgra8(2, 2, ColorBgra8::from_rgb(40, 220, 60));
+    model
+        .stream
+        .submit_rect_bgra8(1, 1, 2, 2, &patch)
+        .map_err(|_| "v03 stream rect failed")?;
+    let _ = black_box(model.doc.try_replace_range(0, 3, "gui"));
+    let _ = black_box(model.doc.undo());
+    let _ = black_box(model.doc.redo());
+    model.doc.set_color_spans(vec![TextColorSpan {
+        start_byte: 0,
+        end_byte: 2,
+        fg_bgra8: ColorBgra8::WHITE.to_bytes(),
+    }]);
+    let _ = black_box(model.act.trigger());
+    let mut mem = UiMemory::new();
+    let _ = black_box(Ui::<()>::try_run_frame(
+        &mut mem,
+        128,
+        96,
+        DPI_SCALE_100_Q8_8,
+        Theme::light(),
+        &[],
+        1_000,
+        |ui| {
+            ui.dock_top(16, |ui| {
+                ui.control("t", SizeSpec::FILL, Sense::CLICK, |ctx, p| {
+                    p.fill_rect(ctx.rect(), ctx.theme().panel_bg);
+                    ctx.set_drag_payload(7u32);
+                    let _ = black_box(ctx.drag_payload::<u32>());
+                    let _ = black_box(ctx.take_dropped_payload::<u32>());
+                });
+            });
+            ui.dock_left_resizable(&model.split_w, 24, 72, |ui| {
+                ui.scroll_area("sc", SizeSpec::fixed(32, 32), |ui| {
+                    ui.col_flex(0, &[SizeSpec::flex(1), SizeSpec::flex(1)], |i, ui| {
+                        ui.control(i, SizeSpec::FILL, Sense::NONE, |ctx, p| {
+                            let r = ctx.rect();
+                            p.rounded_rect(
+                                r,
+                                4,
+                                ctx.theme().surface,
+                                BorderSpec::px(1, ctx.theme().border),
+                            );
+                            p.border_rect(r, 1, ctx.theme().border_strong);
+                            p.line(
+                                PointPx::new(r.x, r.y),
+                                PointPx::new(r.x.saturating_add(8), r.y.saturating_add(8)),
+                                1,
+                                ctx.theme().fg,
+                            );
+                            p.fill_triangle(
+                                PointPx::new(r.x, r.y),
+                                PointPx::new(r.x.saturating_add(6), r.y),
+                                PointPx::new(r.x, r.y.saturating_add(6)),
+                                ctx.theme().accent,
+                            );
+                        });
+                    });
+                });
+            });
+            ui.dock_fill(|ui| {
+                ui.anchored((128, 96), (0, 0, 24, 24), AnchorFlags::ALL, |ui| {
+                    ui.row_flex(0, &[SizeSpec::flex(1)], |_, ui| {
+                        ui.control("p", SizeSpec::FILL, Sense::NONE, |ctx, p| {
+                            let r = ctx.rect();
+                            p.text(PointPx::new(r.x, r.y), "V3", ctx.theme().fg);
+                            p.text_centered(r, "OK", ctx.theme().fg);
+                            if probe_all {
+                                let g = [DlGlyphInstance {
+                                    glyph_id: b'A' as u32,
+                                    x_px: r.x,
+                                    baseline_y_px: r.y.saturating_add(12),
+                                    fg_bgra8: ColorBgra8::WHITE.to_bytes(),
+                                }];
+                                p.glyph_run(FontSlotId::TIER0, 16, r, &g, false);
+                                p.image(r, img_id, None, ColorBgra8::WHITE, false);
+                                p.stream(r, slot_id, None, ColorBgra8::WHITE, false);
+                            }
+                            p.stream_signal(r, &model.stream, None, ColorBgra8::WHITE, false);
+                        });
+                    });
+                });
+                ui.with_layer(LayerId::Floating, |_| {});
+                ui.with_layer(LayerId::Popup, |_| {});
+                ui.with_layer(LayerId::Overlay, |_| {});
+            });
+        },
+    ));
+    let _ = black_box(AsyncExecutionPolicy::SingleThreadCooperative);
+    let mut session = App::new("v03-nm", 128, 96, model.clone())
+        .with_loop_mode(LoopMode::EventDriven)
+        .with_execution_policy(policy)
+        .with_theme(Theme::dark())
+        .with_capture_tap(Box::new(NullCaptureTap))
+        .with_prefer_cpu_renderer(true)
+        .bind_async(
+            |m| &m.act,
+            |m| async move {
+                m.done.update(|v| *v = v.saturating_add(1));
+                Ok(())
+            },
+        )
+        .on_cmd_async(|m, _c: ()| async move {
+            m.done.update(|v| *v = v.saturating_add(1));
+            Ok(())
+        })
+        .spawn_async(|m| async move {
+            m.start.wait_async().await;
+            let _ = black_box(if m.done.get() == u32::MAX {
+                Trigger::select2_async(&m.start, &m.alt).await
+            } else {
+                Select2Choice::First
+            });
+            m.done.set(42);
+            Ok(())
+        })
+        .try_into_headless_session(|m, ui| {
+            ui.dock_top(16, |ui| {
+                ui.control("hdr", SizeSpec::FILL, Sense::NONE, |ctx, p| {
+                    p.fill_rect(ctx.rect(), ctx.theme().panel_bg);
+                });
+            });
+            ui.dock_fill(|ui| {
+                ui.control("body", SizeSpec::FILL, Sense::NONE, |ctx, p| {
+                    let c = if m.done.get() == 42 {
+                        ctx.theme().success
+                    } else {
+                        ctx.theme().surface
+                    };
+                    p.fill_rect(ctx.rect(), c);
+                });
+            });
+        })
+        .map_err(|_| "v03 AppSession create failed")?;
+    let _ = session.try_tick(1_000).map_err(|_| "v03 tick 1 failed")?;
+    model.start.fire();
+    let _ = session.try_tick(2_000).map_err(|_| "v03 tick 2 failed")?;
+    let _ = session.try_tick(3_000).map_err(|_| "v03 tick 3 failed")?;
+    session.set_loop_mode(LoopMode::Continuous);
+    let _ = session.try_tick(20_000).map_err(|_| "v03 tick 4 failed")?;
+    if session.model().done.get() != 42 || session.rendered_frame_count() == 0 {
+        return Err("v03 cooperative state mismatch");
+    }
+    Ok(())
+}
+
 fn run_phase_d_uefi_gop() -> Result<(), &'static str> {
     write_diagnostic_line("DOTRS_GUI_UEFI_STAGE_BEGIN");
 
@@ -403,6 +590,7 @@ fn run_phase_d_uefi_gop() -> Result<(), &'static str> {
         return Err("frame 2 report invalid");
     }
 
+    run_v03_cooperative_e2e(img_id, stream_id, AsyncExecutionPolicy::Auto, false)?;
     Ok(())
 }
 
@@ -462,6 +650,9 @@ fn run_phase_e_bare_metal() -> i32 {
                     score = score.saturating_add(1);
                 }
             }
+        }
+        if run_v03_cooperative_e2e(img_id, stream_id, AsyncExecutionPolicy::Auto, true).is_ok() {
+            score = score.saturating_add(1);
         }
         #[cfg(feature = "compression")]
         if let Ok(zbytes) = builder.try_finish_zstd()

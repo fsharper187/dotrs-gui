@@ -7,14 +7,15 @@ use alloc::vec;
 use core::hint::black_box;
 
 use dotrs_gui::{
-    ColorBgra8, CpuBackend, DisplayList, DisplayListBuilder, DisplayListQuota, DlGlyphInstance,
-    DlSrcRect, FontSlotId, OcclusionCuller, PointPx, RectPx, ResourceStore,
+    App, AsyncAction, AsyncExecutionPolicy, ColorBgra8, CpuBackend, DisplayList,
+    DisplayListBuilder, DisplayListQuota, DlGlyphInstance, DlSrcRect, FontSlotId, GuiRenderer,
+    GuiRendererConfig, OcclusionCuller, PointPx, RectPx, ResourceStore, Sense, Signal, SizeSpec,
+    StreamSignal, TextDoc, Theme, Trigger, Ui, UiMemory,
 };
 use dotrs_gui_pal::{DPI_SCALE_100_Q8_8, GuiPal, WindowDescriptor, WindowVisibility};
 
 #[cfg(feature = "gpu")]
 use dotrs_gui::{GpuBackend, GpuBackendConfig, try_surface_handle_from_token};
-use dotrs_gui::{GuiRenderer, GuiRendererConfig};
 #[cfg(feature = "gpu")]
 use dotrs_gui_pal::RawSurfaceToken;
 use dotrs_gui_pal::{PalBackendPreference, PalCreateOptions};
@@ -25,6 +26,107 @@ static LINK_ANCHOR: extern "C" fn(usize) -> usize =
 
 #[used]
 static PROBE_RUN_REF: extern "C" fn(u32) -> u64 = dotrs_gui_link_probe_run;
+
+fn probe_v03_runtime(seed: u32) -> u64 {
+    let sig = Signal::new(42i32);
+    let mut acc = black_box(sig.get()) as u64;
+    if black_box(sig.set_if_changed(seed as i32)) {
+        acc = acc.wrapping_add(1);
+    }
+    let trig = Trigger::new();
+    trig.fire();
+    let act = AsyncAction::new();
+    let _ = black_box(act.trigger());
+    let stream = StreamSignal::new();
+    acc = acc.wrapping_add(black_box(stream.generation()));
+    let doc = TextDoc::from_text("probe");
+    let _ = black_box(doc.try_replace_range(0, 5, "ok"));
+    let _ = black_box(doc.undo());
+
+    let dark = black_box(Theme::dark());
+    let light = black_box(Theme::light());
+    let mut mem = UiMemory::new();
+    let theme = if seed % 2 == 0 { dark } else { light };
+    if let Ok(out) = Ui::<()>::try_run_frame(
+        &mut mem,
+        64,
+        64,
+        DPI_SCALE_100_Q8_8,
+        theme,
+        &[],
+        1_000,
+        |ui| {
+            ui.dock_top(16, |ui| {
+                ui.control("top", SizeSpec::FILL, Sense::NONE, |ctx, p| {
+                    p.fill_rect(ctx.rect(), ctx.theme().panel_bg);
+                });
+            });
+            ui.dock_fill(|ui| {
+                ui.row_flex(0, &[SizeSpec::flex(1), SizeSpec::flex(1)], |idx, ui| {
+                    ui.control(idx, SizeSpec::FILL, Sense::CLICK, |ctx, p| {
+                        p.fill_rect(ctx.rect(), ctx.theme().surface);
+                        p.text(ctx.rect_origin(), "P", ctx.theme().fg);
+                    });
+                });
+            });
+        },
+    ) {
+        acc = acc.wrapping_add(out.display_list.commands().len() as u64);
+    }
+    acc
+}
+
+trait ProbeRectExt {
+    fn rect_origin(&self) -> PointPx;
+}
+
+impl<C: dotrs_gui::UiCmd> ProbeRectExt for dotrs_gui::ControlCtx<'_, C> {
+    fn rect_origin(&self) -> PointPx {
+        PointPx::new(self.rect().x, self.rect().y)
+    }
+}
+
+fn probe_v03_app_link() -> u64 {
+    #[derive(Clone)]
+    struct Model {
+        btn: Trigger,
+        val: Signal<u32>,
+    }
+    let m = Model {
+        btn: Trigger::new(),
+        val: Signal::new(0),
+    };
+    let res = App::new("probe", 64, 64, m)
+        .with_execution_policy(AsyncExecutionPolicy::Auto)
+        .with_prefer_cpu_renderer(true)
+        .bind_async(
+            |st| &st.btn,
+            |st| async move {
+                st.val.set(1);
+                Ok(())
+            },
+        )
+        .on_cmd_async(|st, _c: ()| async move {
+            st.val.update(|v| *v = v.saturating_add(1));
+            Ok(())
+        })
+        .spawn_async(|st| async move {
+            st.btn.wait_async().await;
+            Ok(())
+        })
+        .try_into_headless_session(|st, ui| {
+            let _ = st.val.get();
+            ui.control("b", SizeSpec::fixed(32, 16), Sense::CLICK, |ctx, p| {
+                p.fill_rect(ctx.rect(), ctx.theme().accent);
+            });
+        });
+    if let Ok(mut session) = res {
+        let _ = black_box(session.try_tick(1_000));
+        black_box(session.rendered_frame_count())
+    } else {
+        0
+    }
+}
 
 /// 非リンク境界証明用に全主要パスを `black_box` 経由で実行するプローブ関数です。
 pub extern "C" fn dotrs_gui_link_probe_run(seed: u32) -> u64 {
@@ -167,6 +269,8 @@ pub extern "C" fn dotrs_gui_link_probe_run(seed: u32) -> u64 {
         }
     }
 
+    acc = acc.wrapping_add(probe_v03_runtime(seed));
+
     #[cfg(feature = "gpu")]
     {
         let _ = black_box(try_surface_handle_from_token(black_box(
@@ -174,12 +278,13 @@ pub extern "C" fn dotrs_gui_link_probe_run(seed: u32) -> u64 {
         )));
     }
 
-    // 通常到達しないガード分岐で既定 PAL / Linux 動的ローダ / GuiRenderer / GpuBackend 経路も実体リンク
+    // 通常到達しないガード分岐で既定 PAL / Linux 動的ローダ / GuiRenderer / GpuBackend / App 経路も実体リンク
     if black_box(seed) == u32::MAX {
         let _ = black_box(GuiPal::try_create_default());
         let opts = PalCreateOptions::new(PalBackendPreference::Auto);
         let _ = black_box(GuiPal::try_create_with_options(opts));
         let _ = black_box(GuiRenderer::try_create(GuiRendererConfig::new()));
+        acc = acc.wrapping_add(black_box(probe_v03_app_link()));
         #[cfg(feature = "gpu")]
         {
             let _ = black_box(GpuBackend::try_create(GpuBackendConfig::new()));

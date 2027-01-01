@@ -3,6 +3,10 @@
 
 extern crate alloc;
 
+pub use crate::app::{
+    App, AppSession, AsyncExecutionPolicy, FrameCaptureInfo, FrameCaptureTap, LoopMode,
+    YieldNowFuture, yield_now_async,
+};
 pub use crate::color::{ColorBgra8, PointPx, RectPx};
 pub use crate::cpu_backend::{CPU_TILE_SIZE_PX, CpuBackend, CpuRenderStats};
 pub use crate::dl_codec::{DisplayList, DisplayListBuilder};
@@ -21,12 +25,24 @@ pub use crate::gpu::{
 #[cfg(feature = "gpu")]
 pub use crate::gpu_bridge::{try_surface_descriptor_from_token, try_surface_handle_from_token};
 pub use crate::occlusion::{MAX_OCCLUDERS, OcclusionCuller};
+pub use crate::reactive::{
+    AsyncAction, AsyncActionGuard, BindableAction, BindablePermit, ReactiveWakeListener,
+    Select2Choice, Signal, SignalId, StreamSignal, StreamSyncView, TextColorSpan, TextDoc,
+    TextSelection, Trigger, TriggerSelect2Future, TriggerWaitFuture, WakeRegistrationId,
+    reactive_dirty_epoch, register_wake_listener, unregister_wake_listener,
+};
 pub use crate::renderer::{
     ActiveBackendKind, FallbackReason, GuiFaultInjection, GuiRenderer, GuiRendererConfig,
     RenderFrameReport,
 };
 pub use crate::resources::{FontSlotId, ImageId, ResourceStore, StreamSlotId};
+pub use crate::ui::{
+    AnchorFlags, Border, BorderSpec, ControlCtx, ControlId, ControlResponse, IntoControlKey,
+    IntoUiAction, LayerId, Painter, Sense, Size, SizeSpec, StreamBindingRef, Theme, ThemeKind, Ui,
+    UiAction, UiCmd, UiFrameOutput, UiMemory, scale_logical_to_px, unscale_px_to_logical,
+};
 
+pub mod app;
 pub mod color;
 pub mod cpu_backend;
 pub mod cpu_prim;
@@ -38,5 +54,7 @@ pub mod gpu;
 #[cfg(feature = "gpu")]
 pub mod gpu_bridge;
 pub mod occlusion;
+pub mod reactive;
 pub mod renderer;
 pub mod resources;
+pub mod ui;
