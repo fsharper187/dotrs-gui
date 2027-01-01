@@ -4,6 +4,7 @@
 
 extern crate alloc;
 
+mod probe_v042;
 mod scene_v041;
 mod v04_probe;
 
@@ -305,6 +306,14 @@ fn run_phase_d_uefi_gop() -> Result<(), &'static str> {
         render_w,
         render_h,
     )?;
+    probe_v042::run_v042_uefi_gop_scene(
+        &mut pal,
+        main_win,
+        &mut renderer,
+        &resources,
+        render_w,
+        render_h,
+    )?;
     Ok(())
 }
 
@@ -375,6 +384,9 @@ fn run_phase_e_bare_metal() -> i32 {
             score = score.saturating_add(1);
         }
         if scene_v041::run_v041_bare_metal_probe(img_id).is_ok() {
+            score = score.saturating_add(1);
+        }
+        if probe_v042::run_v042_bare_metal_probe().is_ok() {
             score = score.saturating_add(1);
         }
         #[cfg(feature = "compression")]
