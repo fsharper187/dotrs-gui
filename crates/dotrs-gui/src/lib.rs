@@ -38,15 +38,18 @@ pub use crate::renderer::{
 pub use crate::resources::{FontSlotId, ImageId, ResourceStore, StreamSlotId};
 pub use crate::ui::{
     AnchorFlags, Border, BorderSpec, ControlCtx, ControlId, ControlResponse, FontCellMetrics,
-    IntoControlKey, IntoUiAction, LayerId, Painter, Sense, Size, SizeSpec, StreamBindingRef, Theme,
-    ThemeKind, Ui, UiAction, UiCmd, UiFrameOutput, UiMemory, scale_logical_to_px,
-    try_sync_stream_bindings, unscale_px_to_logical,
+    IntoControlKey, IntoUiAction, LayerId, MAX_MENU_DEPTH, Painter, PopupCascadeState, Sense, Size,
+    SizeSpec, StreamBindingRef, Theme, ThemeKind, TooltipDelay, Ui, UiAction, UiCmd, UiFrameOutput,
+    UiMemory, clamp_popup_rect, flip_or_clamp_popup_rect, place_dropdown_rect, place_submenu_rect,
+    place_tooltip_rect, scale_logical_to_px, try_sync_stream_bindings, unscale_px_to_logical,
 };
 pub use crate::widgets::{
-    Button, CheckBox, Label, LabelAlignH, LabelText, Panel, PanelResponse, ProgressBar,
-    ProgressValue, RadioButton, ScrollBar, ScrollBarAxis, Slider, StreamScaleMode, StreamView,
-    TextArea, TextAreaDoc, TextAreaResponse, TextBox, TextBoxResponse, TextSelectionMode,
-    TextUndoStack,
+    Button, CheckBox, ContextMenu, Label, LabelAlignH, LabelText, MenuBar, MenuBarResponse,
+    MenuBarScope, MenuScope, Panel, PanelResponse, PopupMenu, PopupMenuResponse, ProgressBar,
+    ProgressValue, RadioButton, ScrollBar, ScrollBarAxis, Slider, StatusBar, StatusBarScope,
+    StatusSegmentWidth, StreamScaleMode, StreamView, TextArea, TextAreaDoc, TextAreaResponse,
+    TextBox, TextBoxResponse, TextSelectionMode, TextUndoStack, ToolBar, ToolBarOrientation,
+    ToolBarResponse, ToolBarScope, Tooltip,
 };
 
 pub mod app;

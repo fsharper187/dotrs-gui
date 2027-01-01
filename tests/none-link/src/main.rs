@@ -4,6 +4,7 @@
 
 extern crate alloc;
 
+mod scene_v041;
 mod v04_probe;
 
 use alloc::boxed::Box;
@@ -295,6 +296,15 @@ fn run_phase_d_uefi_gop() -> Result<(), &'static str> {
         render_w,
         render_h,
     )?;
+    scene_v041::run_v041_uefi_gop_scene(
+        &mut pal,
+        main_win,
+        &mut renderer,
+        &resources,
+        img_id,
+        render_w,
+        render_h,
+    )?;
     Ok(())
 }
 
@@ -362,6 +372,9 @@ fn run_phase_e_bare_metal() -> i32 {
             && run_v04_widgets_probe(&mut headless, hwin, &mut renderer, &mut resources, 256, 192)
                 .is_ok()
         {
+            score = score.saturating_add(1);
+        }
+        if scene_v041::run_v041_bare_metal_probe(img_id).is_ok() {
             score = score.saturating_add(1);
         }
         #[cfg(feature = "compression")]

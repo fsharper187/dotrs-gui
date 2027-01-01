@@ -36,7 +36,7 @@ pub(crate) struct FrameInput {
 #[derive(Default)]
 pub struct UiMemory {
     prev_hits: HitTable,
-    curr_hits: HitTable,
+    pub(crate) curr_hits: HitTable,
     prev_focus_order: Vec<ControlId>,
     curr_focus_order: Vec<ControlId>,
     focused_id: Option<ControlId>,
@@ -120,6 +120,7 @@ impl UiMemory {
         self.now_micros = now_micros;
         self.frame = FrameInput::default();
         self.bridge.begin_frame();
+        self.bridge.popup.begin_frame(now_micros, events);
         for ev in events {
             self.process_event(*ev, dpi_q8_8);
         }
@@ -426,6 +427,7 @@ impl UiMemory {
             if fb {
                 if let Some(dp) = self.frame.pend_left.0
                     && rect_contains_point(eff, dp)
+                    && !self.is_blocked_by_curr_higher_layer(layer, dp)
                 {
                     if sense.contains(Sense::KEY_FOCUS) {
                         self.focused_id = Some(id);
@@ -439,6 +441,7 @@ impl UiMemory {
                 if let Some(up) = self.frame.pend_left.1
                     && self.captured_id == Some(id)
                     && rect_contains_point(eff, up)
+                    && !self.is_blocked_by_curr_higher_layer(layer, up)
                 {
                     self.captured_down = false;
                     resp.drag_released = true;
@@ -446,6 +449,8 @@ impl UiMemory {
                 }
                 if let (Some(rd), Some(ru)) = self.frame.pend_right
                     && sense.contains(Sense::CLICK)
+                    && !self.is_blocked_by_curr_higher_layer(layer, rd)
+                    && !self.is_blocked_by_curr_higher_layer(layer, ru)
                 {
                     resp.secondary_clicked =
                         rect_contains_point(eff, rd) && rect_contains_point(eff, ru);
@@ -453,11 +458,12 @@ impl UiMemory {
             }
             resp.hovered = self.captured_id.is_none()
                 && self.pointer_pos.is_some_and(|p| {
-                    if fb {
-                        rect_contains_point(eff, p)
-                    } else {
-                        self.resolve_hit(p, sense).map(|h| h.0) == Some(id)
-                    }
+                    !self.is_blocked_by_curr_higher_layer(layer, p)
+                        && if fb {
+                            rect_contains_point(eff, p)
+                        } else {
+                            self.resolve_hit(p, sense).map(|h| h.0) == Some(id)
+                        }
                 });
             let wheel_hit = if fb {
                 sense.contains(Sense::SCROLL)

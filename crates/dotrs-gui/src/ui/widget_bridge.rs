@@ -18,6 +18,7 @@ use crate::ui::context::{ControlCtx, StreamBindingRef, Ui};
 use crate::ui::input_state::UiMemory;
 use crate::ui::layout::{LayoutDir, LayoutNode};
 use crate::ui::painter::Painter;
+use crate::ui::popup_overlay::PopupOverlayMemory;
 use crate::ui::types::{ControlId, SizeSpec, UiCmd, derive_scoped_id};
 
 const DUP_ID_TAG_BASE: u64 = 0x4455_5031;
@@ -30,6 +31,7 @@ pub(crate) struct WidgetBridgeMemory {
     pub(crate) clipboard_modified_this_frame: bool,
     pub(crate) press_pos_px: Option<PointPx>,
     seen_control_ids: Vec<(ControlId, u32)>,
+    pub(crate) popup: PopupOverlayMemory,
 }
 
 impl WidgetBridgeMemory {

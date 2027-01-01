@@ -20,7 +20,9 @@ mod v03_control_layer;
 mod v03_layout_render;
 mod v03_reactive;
 mod widgets_app_parity_tests;
+mod widgets_bars_tooltip_parity_tests;
 mod widgets_basic_tests;
+mod widgets_menu_popup_tests;
 mod widgets_range_stream_tests;
 
 use alloc::format;
@@ -128,6 +130,12 @@ fn suite_main() -> i32 {
     run_group(text_editor_ime_clip_tests::CASES, &mut passed, &mut total);
     run_group(text_area_tests::CASES, &mut passed, &mut total);
     run_group(widgets_app_parity_tests::CASES, &mut passed, &mut total);
+    run_group(widgets_menu_popup_tests::CASES, &mut passed, &mut total);
+    run_group(
+        widgets_bars_tooltip_parity_tests::CASES,
+        &mut passed,
+        &mut total,
+    );
 
     Console::write_line(&format!("[SUITE] {passed}/{total} passed"));
     if passed == total && total >= 32 { 0 } else { 1 }
