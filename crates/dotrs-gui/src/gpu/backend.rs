@@ -1,6 +1,8 @@
 //! 単一 `Device` 共有・Early-Z 2 パス描画・Dirty 窓選択更新を行う `GpuBackend`。
 
 use alloc::vec::Vec;
+use core::sync::atomic::{AtomicBool, Ordering};
+use dotrs::System::Environment;
 
 use dotrs_gpu::{
     BackendPreference, BindGroupDescriptor, BindGroupEntry, BindGroupId, BufferDescriptor,
@@ -24,6 +26,30 @@ use super::swapchain_target::{
 use super::texture_table::{GpuTextureTable, GpuTextureTableConfig};
 
 pub(super) const INITIAL_RECORD_BUF_BYTES: u64 = 64 * 1024;
+static VULKAN_LAYER_GUARD_INIT: AtomicBool = AtomicBool::new(false);
+
+const INTRUSIVE_VULKAN_LAYER_GUARDS: &[(&str, &str)] = &[
+    ("DISABLE_VK_LAYER_XSPLIT", "1"),
+    ("DISABLE_VULKAN_OBS_CAPTURE", "1"),
+    ("DISABLE_VK_LAYER_VALVE_steam_overlay_1", "1"),
+    ("DISABLE_VK_LAYER_VALVE_steam_fossilize_1", "1"),
+    (
+        "VK_LOADER_LAYERS_DISABLE",
+        "*XSPLIT*,*OBS*,*steam_overlay*,*steam_fossilize*",
+    ),
+];
+
+/// Windows 環境で干渉を起こすサードパーティ製 Vulkan 暗黙レイヤを動的ロード前に自プロセス内のみで抑止します。
+fn ensure_intrusive_vulkan_layers_disabled() {
+    if !Environment::is_windows() || VULKAN_LAYER_GUARD_INIT.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    for &(key, val) in INTRUSIVE_VULKAN_LAYER_GUARDS {
+        if Environment::get_var(key).is_none() {
+            let _ = Environment::set_var(key, val);
+        }
+    }
+}
 
 /// `GpuBackend` 初期化構成。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,6 +207,7 @@ impl GpuBackend {
     pub(crate) fn try_create_classified(
         config: GpuBackendConfig<'_>,
     ) -> Result<Self, (crate::renderer::FallbackReason, GuiError)> {
+        ensure_intrusive_vulkan_layers_disabled();
         let mut inst_desc = InstanceDescriptor::new("dotrs-gui");
         if config.force_mock_backend {
             inst_desc = inst_desc.with_backend(BackendPreference::Mock);
@@ -303,8 +330,10 @@ impl GpuBackend {
     /// ウィンドウ破棄通知を受け取り、対応する Swapchain / Surface を安全に破棄します。
     pub fn notify_window_destroyed(&mut self, window_id: PalWindowId) {
         if let Some(idx) = self.find_window_index(window_id) {
+            let _ = self.device.try_wait_idle();
             let (_, target) = self.windows.swap_remove(idx);
             target.destroy(&self.instance, &self.device);
+            let _ = self.device.try_collect_garbage();
         }
     }
 
@@ -424,8 +453,10 @@ impl GpuBackend {
             .iter()
             .position(|(id, _)| id.index == window_id.index)
         {
+            let _ = self.device.try_wait_idle();
             let (_, stale) = self.windows.swap_remove(stale_idx);
             stale.destroy(&self.instance, &self.device);
+            let _ = self.device.try_collect_garbage();
         }
         let token = pal.try_raw_surface_token(window_id)?;
         let target =
