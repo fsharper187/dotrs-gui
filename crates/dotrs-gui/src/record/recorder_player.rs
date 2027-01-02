@@ -416,11 +416,13 @@ impl DisplayListPlayer {
         };
         let stats = cpu_backend.try_render(&frame.display_list, resources)?;
         let info = FrameCaptureInfo {
+            window_id: dotrs_gui_pal::PalWindowId::from_parts(0, 0),
             frame_seq: frame.frame_seq,
             pts_micros: frame.pts_micros,
             width_px: cpu_backend.width_px(),
             height_px: cpu_backend.height_px(),
             dirty_tile_count: stats.dirty_tiles,
+            dropped_frames_delta: 0,
         };
         CapturedFrame::try_from_strided_bgra8(
             info,

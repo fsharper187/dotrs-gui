@@ -12,6 +12,7 @@ use crate::dl_types::DlGlyphInstance;
 use crate::reactive::{TextColorSpan, TextSelection};
 use crate::resources::FontSlotId;
 use crate::ui::context::{ControlCtx, Ui};
+use crate::ui::ime_preedit_view::{paint_ime_preedit_decorations, splice_virtual_preedit};
 use crate::ui::painter::Painter;
 use crate::ui::types::{ControlResponse, IntoControlKey, Sense, SizeSpec, UiCmd};
 use crate::ui::widget_bridge::FontCellMetrics;
@@ -76,6 +77,7 @@ pub struct TextArea<'a, D> {
     width_profile: WidthProfile,
     color_spans: Option<&'a [TextColorSpan]>,
     block_caret: bool,
+    pub(super) accepts_tab: bool,
     pub(super) read_only: bool,
     enabled: bool,
     size: Option<SizeSpec>,
@@ -93,6 +95,7 @@ impl<'a, D: TextAreaDoc> TextArea<'a, D> {
             width_profile: WidthProfile::MsGothicStrict,
             color_spans: None,
             block_caret: false,
+            accepts_tab: true,
             read_only: false,
             enabled: true,
             size: None,
@@ -133,6 +136,10 @@ impl<'a, D: TextAreaDoc> TextArea<'a, D> {
     }
     pub const fn block_caret(mut self, block: bool) -> Self {
         self.block_caret = block;
+        self
+    }
+    pub const fn accepts_tab(mut self, accepts: bool) -> Self {
+        self.accepts_tab = accepts;
         self
     }
     pub const fn read_only(mut self, read_only: bool) -> Self {
@@ -286,6 +293,10 @@ fn run_ta_frame<D: TextAreaDoc, C: UiCmd>(
         ctx.request_repaint();
     }
 
+    if spec.enabled && !spec.read_only && spec.accepts_tab && ctx.has_focus() {
+        ctx.register_tab_capturer();
+    }
+
     let (mut changed, mut moved) = (false, false);
     if spec.enabled && !inner.is_empty() {
         moved |= handle_ta_pointer(spec, state, ctx, inner, half_w, line_h);
@@ -361,7 +372,8 @@ fn run_ta_frame<D: TextAreaDoc, C: UiCmd>(
     }
 
     let emitted = draw_ta(
-        spec, metrics, state, ctx, painter, inner, caret, caret_w, half_w, line_h,
+        spec, metrics, state, ctx, painter, inner, caret, caret_w, half_w, line_h, max_cols,
+        cur_clip,
     );
     let sum = state.grid.summary();
     (
@@ -389,6 +401,8 @@ fn draw_ta<D: TextAreaDoc, C: UiCmd>(
     caret_w: i32,
     half_w: i32,
     line_h: i32,
+    max_cols: Option<u32>,
+    cur_clip: ClipRectPx,
 ) -> usize {
     let theme = *ctx.theme();
     let bw = ctx.scale_px(theme.border_width_logical as i32).max(1) as u32;
@@ -418,17 +432,40 @@ fn draw_ta<D: TextAreaDoc, C: UiCmd>(
         theme.fg_disabled
     };
     let spans = spec.color_spans.unwrap_or(state.cached_spans.as_slice());
+    let composing = ctx.has_focus() && spec.enabled && !spec.read_only && ctx.is_ime_composing();
+    let (mut tmp_grid, mut pre_span) = (TextGridLayout::default(), None);
+    let active_grid = if composing {
+        let cfg = GridLayoutConfig::new(
+            metrics.half_width_px.max(1),
+            metrics.line_height_px.max(1),
+            metrics.ascender_px,
+        )
+        .with_origin(0, 0)
+        .with_tab_stop_cols(spec.tab_stop_cols.max(1))
+        .with_wrap(spec.wrap_mode, max_cols)
+        .with_width_profile(spec.width_profile)
+        .with_clip_rect(Some(cur_clip));
+        let (sel_lo, sel_hi) = state.edit.stream_sel();
+        let (vtext, sp) = spec.doc.with_text(|t| {
+            splice_virtual_preedit(t, state.edit.caret_byte, sel_lo, sel_hi, ctx.ime_preedit())
+        });
+        let _ = ctx.layout_text_grid(&mut tmp_grid, spec.font_slot, &vtext, &cfg);
+        pre_span = Some(sp);
+        &tmp_grid
+    } else {
+        &state.grid
+    };
     let emitted = build_ta_glyphs(
         &mut state.glyph_buf,
-        &state.grid,
+        active_grid,
         metrics,
-        spans,
+        if composing { &[] } else { spans },
         default_fg,
         base_x,
         base_y,
     );
     let (vis_start, vis_end) = visible_row_range(state.scroll_y_px, inner.height, line_h);
-    let caret_rect = RectPx::new(
+    let mut caret_rect = RectPx::new(
         base_x.saturating_add(caret.x_px),
         base_y.saturating_add(caret.y_px),
         caret_w.max(1) as u32,
@@ -436,19 +473,21 @@ fn draw_ta<D: TextAreaDoc, C: UiCmd>(
     );
 
     painter.with_clip(inner, |p| {
-        draw_ta_selection(
-            p,
-            &state.grid,
-            state.edit.selection_mode,
-            state.edit.stream_sel(),
-            vis_start,
-            vis_end,
-            base_x,
-            base_y,
-            half_w,
-            line_h,
-            theme.selection_bg,
-        );
+        if pre_span.is_none() {
+            draw_ta_selection(
+                p,
+                &state.grid,
+                state.edit.selection_mode,
+                state.edit.stream_sel(),
+                vis_start,
+                vis_end,
+                base_x,
+                base_y,
+                half_w,
+                line_h,
+                theme.selection_bg,
+            );
+        }
         draw_ta_body(
             p,
             inner,
@@ -459,6 +498,24 @@ fn draw_ta<D: TextAreaDoc, C: UiCmd>(
             spec.block_caret,
             theme.focus_ring,
         );
+        if let Some(sp) = pre_span {
+            let spot = paint_ime_preedit_decorations(
+                p,
+                active_grid,
+                sp,
+                base_x,
+                base_y,
+                metrics.line_height_px as u32,
+                ctx.dpi_scale_q8_8(),
+                &theme,
+            );
+            caret_rect = RectPx::new(
+                base_x.saturating_add(spot.x_px),
+                base_y.saturating_add(spot.y_px),
+                caret_w.max(1) as u32,
+                spot.height_px as u32,
+            );
+        }
     });
     if ctx.has_focus() {
         ctx.set_ime_cursor_rect(caret_rect);

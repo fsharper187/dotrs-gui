@@ -99,7 +99,7 @@ fn pump<M: Clone + Send + Sync + 'static>(
     t0: u64,
     n: u64,
 ) -> TestResult {
-    evs.iter().for_each(|e| drop(s.try_inject_event(*e)));
+    evs.iter().for_each(|e| drop(s.try_inject_event(e.clone())));
     for i in 0..n {
         s.try_tick(t0 + i * 1_000).map_err(|_| "tick")?;
     }

@@ -181,14 +181,14 @@ impl CompositorGpuSurface {
         Ok(ticket)
     }
 
-    /// `GuiRenderer` の GPU バックエンドを用いて `DisplayList` をこのサーフェスへ描画します。
-    pub fn try_present_display_list(
+    /// `GuiRenderer` の GPU バックエンドを用いて非ブロッキングで `DisplayList` 描画を投入します。
+    pub fn try_submit_display_list(
         &mut self,
         renderer: &mut GuiRenderer,
         resources: &ResourceStore,
         dl: &DisplayList,
         pts_micros: u64,
-    ) -> GuiResult<()> {
+    ) -> GuiResult<SubmissionTicket> {
         let _ = pts_micros;
         let Some(gpu) = renderer.gpu.as_mut() else {
             return Err(err_gpu("GPU 無効または CPU 縮退中は外部サーフェス描画不可"));
@@ -207,11 +207,26 @@ impl CompositorGpuSurface {
             resources,
             clear,
         )?;
+        self.layout_initialized = true;
+        self.frame_seq = self.frame_seq.saturating_add(1);
+        Ok(ticket)
+    }
+
+    /// `GuiRenderer` の GPU バックエンドを用いて `DisplayList` をこのサーフェスへ描画します。
+    pub fn try_present_display_list(
+        &mut self,
+        renderer: &mut GuiRenderer,
+        resources: &ResourceStore,
+        dl: &DisplayList,
+        pts_micros: u64,
+    ) -> GuiResult<()> {
+        let ticket = self.try_submit_display_list(renderer, resources, dl, pts_micros)?;
+        let Some(gpu) = renderer.gpu.as_ref() else {
+            return Err(err_gpu("GPU 無効または CPU 縮退中は外部サーフェス描画不可"));
+        };
         if !gpu.device().try_wait(ticket, GPU_PRESENT_WAIT_NS)? {
             return Err(err_gpu("外部サーフェス描画待機がタイムアウトしました。"));
         }
-        self.layout_initialized = true;
-        self.frame_seq = self.frame_seq.saturating_add(1);
         Ok(())
     }
 
@@ -363,11 +378,13 @@ impl CompositorImportedSurface {
         );
         let _ = compositor_device.try_destroy_buffer(rb_buf);
         let info = FrameCaptureInfo {
+            window_id: dotrs_gui_pal::PalWindowId::from_parts(0, 0),
             frame_seq: self.frame_seq,
             pts_micros: self.pts_micros,
             width_px: self.width_px,
             height_px: self.height_px,
             dirty_tile_count: 0,
+            dropped_frames_delta: 0,
         };
         CapturedFrame::try_from_owned_strided_bgra8(
             info,

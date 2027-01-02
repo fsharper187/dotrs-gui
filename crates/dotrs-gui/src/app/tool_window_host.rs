@@ -411,8 +411,8 @@ fn stream_bindings_sig(bindings: &[StreamBindingRef]) -> u64 {
     sig
 }
 
-const fn pal_event_window(ev: &PalEvent) -> PalWindowId {
-    match *ev {
+pub(crate) fn pal_event_window(ev: &PalEvent) -> PalWindowId {
+    match ev {
         PalEvent::CloseRequested { window }
         | PalEvent::Resized { window, .. }
         | PalEvent::Moved { window, .. }
@@ -425,7 +425,10 @@ const fn pal_event_window(ev: &PalEvent) -> PalWindowId {
         | PalEvent::MouseMove { window, .. }
         | PalEvent::MouseDown { window, .. }
         | PalEvent::MouseUp { window, .. }
-        | PalEvent::MouseWheel { window, .. } => window,
+        | PalEvent::MouseWheel { window, .. }
+        | PalEvent::WindowStateChanged { window, .. }
+        | PalEvent::FilesDropped { window, .. }
+        | PalEvent::ImePreedit { window, .. } => *window,
     }
 }
 

@@ -537,6 +537,7 @@ pub(crate) const fn cursor_resource_id(icon: CursorIcon) -> usize {
         CursorIcon::ResizeNS => 32645,
         CursorIcon::NotAllowed => 32648,
         CursorIcon::Hand => 32649,
+        CursorIcon::Hidden => 0,
     }
 }
 

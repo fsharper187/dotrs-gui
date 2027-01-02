@@ -241,6 +241,79 @@ impl CapturedFrame {
         out
     }
 
+    /// 任意サブ矩形をタイトな BGRA8 フレームとして切り出します（範囲外は `Err`）。
+    pub fn try_crop_rect(
+        &self,
+        x_px: u32,
+        y_px: u32,
+        width_px: u32,
+        height_px: u32,
+    ) -> GuiResult<Self> {
+        if width_px == 0 || height_px == 0 {
+            return Err(GuiError::from_static(
+                GuiErrorKind::InvalidDimension,
+                "切り出し矩形の幅・高さは 1 以上が必要です。",
+            ));
+        }
+        let end_x = x_px.checked_add(width_px).ok_or(GuiError::from_static(
+            GuiErrorKind::InvalidDimension,
+            "切り出し矩形の右端座標がオーバーフローしました。",
+        ))?;
+        let end_y = y_px.checked_add(height_px).ok_or(GuiError::from_static(
+            GuiErrorKind::InvalidDimension,
+            "切り出し矩形の下端座標がオーバーフローしました。",
+        ))?;
+        if end_x > self.info.width_px || end_y > self.info.height_px {
+            return Err(GuiError::from_static(
+                GuiErrorKind::InvalidDimension,
+                "切り出し矩形が元フレームの範囲外です。",
+            ));
+        }
+        let row_bytes_out = (width_px as usize)
+            .checked_mul(4)
+            .ok_or(GuiError::from_static(
+                GuiErrorKind::InvalidDimension,
+                "切り出し行バイト数がオーバーフローしました。",
+            ))?;
+        let total_out =
+            row_bytes_out
+                .checked_mul(height_px as usize)
+                .ok_or(GuiError::from_static(
+                    GuiErrorKind::InvalidDimension,
+                    "切り出し全体バイト数がオーバーフローしました。",
+                ))?;
+        let byte_x = (x_px as usize).checked_mul(4).ok_or(GuiError::from_static(
+            GuiErrorKind::InvalidDimension,
+            "切り出し開始バイト位置がオーバーフローしました。",
+        ))?;
+        let byte_end = byte_x
+            .checked_add(row_bytes_out)
+            .ok_or(GuiError::from_static(
+                GuiErrorKind::InvalidDimension,
+                "切り出し終端バイト位置がオーバーフローしました。",
+            ))?;
+        let mut cropped = Vec::with_capacity(total_out);
+        for dy in 0..height_px {
+            let src_row = self
+                .row_bytes(y_px.saturating_add(dy))
+                .ok_or(GuiError::from_static(
+                    GuiErrorKind::TruncatedData,
+                    "切り出し元行データが不足しています。",
+                ))?;
+            let slice = src_row.get(byte_x..byte_end).ok_or(GuiError::from_static(
+                GuiErrorKind::TruncatedData,
+                "切り出し元行スライスが不足しています。",
+            ))?;
+            cropped.extend_from_slice(slice);
+        }
+        let info = FrameCaptureInfo {
+            width_px,
+            height_px,
+            ..self.info
+        };
+        Self::try_from_tight_bgra8(info, self.trigger_kind, cropped)
+    }
+
     /// 密充填時は再コピーゼロで内部バッファを返し、パディングあり時のみ詰めて返します。
     pub fn into_tight_bgra8(self) -> Vec<u8> {
         if self.is_tightly_packed() {

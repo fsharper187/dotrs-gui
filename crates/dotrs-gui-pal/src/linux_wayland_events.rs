@@ -31,6 +31,7 @@ pub(crate) struct WaylandSharedState {
     pub surface_map: RefCell<Vec<(*mut c_void, PalWindowId)>>,
     pub pointer_focus: Cell<Option<PalWindowId>>,
     pub pointer_xy: Cell<(i32, i32)>,
+    pub last_serial: Cell<u32>,
     pub keyboard_focus: Cell<Option<PalWindowId>>,
     pub modifiers: Cell<u8>,
 }
@@ -52,6 +53,7 @@ impl WaylandSharedState {
             surface_map: RefCell::new(Vec::new()),
             pointer_focus: Cell::new(None),
             pointer_xy: Cell::new((0, 0)),
+            last_serial: Cell::new(0),
             keyboard_focus: Cell::new(None),
             modifiers: Cell::new(0),
         }
@@ -227,33 +229,35 @@ unsafe extern "C" fn on_ptr_motion(d: *mut c_void, _: *mut c_void, _: u32, sx: i
 unsafe extern "C" fn on_ptr_btn(
     d: *mut c_void,
     _: *mut c_void,
-    _: u32,
+    serial: u32,
     _: u32,
     btn: u32,
     state: u32,
 ) {
-    if let Some(st) = (unsafe { state_ref(d) })
-        && let Some(window) = st.pointer_focus.get()
-        && let Some(button) = linux_dl::map_evdev_mouse_button(btn)
-    {
-        let ((x_px, y_px), modifiers) = (st.pointer_xy.get(), KeyMod(st.modifiers.get()));
-        st.push_event(if state != 0 {
-            PalEvent::MouseDown {
-                window,
-                button,
-                x_px,
-                y_px,
-                modifiers,
-            }
-        } else {
-            PalEvent::MouseUp {
-                window,
-                button,
-                x_px,
-                y_px,
-                modifiers,
-            }
-        });
+    if let Some(st) = unsafe { state_ref(d) } {
+        st.last_serial.set(serial);
+        if let Some(window) = st.pointer_focus.get()
+            && let Some(button) = linux_dl::map_evdev_mouse_button(btn)
+        {
+            let ((x_px, y_px), modifiers) = (st.pointer_xy.get(), KeyMod(st.modifiers.get()));
+            st.push_event(if state != 0 {
+                PalEvent::MouseDown {
+                    window,
+                    button,
+                    x_px,
+                    y_px,
+                    modifiers,
+                }
+            } else {
+                PalEvent::MouseUp {
+                    window,
+                    button,
+                    x_px,
+                    y_px,
+                    modifiers,
+                }
+            });
+        }
     }
 }
 

@@ -1,5 +1,7 @@
 //! PAL 共通のウィンドウ・矩形・サーフェス・バックエンド型（純整数・FPU ゼロ）。
 
+use crate::window_ext::{WindowChromeMode, WindowState};
+
 /// 100%（96 DPI）を表す Q8.8 固定小数点スケール値です。
 pub const DPI_SCALE_100_Q8_8: u16 = 256;
 
@@ -42,10 +44,17 @@ pub struct WindowDescriptor<'a> {
     pub resizable: bool,
     pub kind: WindowKind,
     pub visibility: WindowVisibility,
+    pub chrome_mode: WindowChromeMode,
+    pub center_on_screen: bool,
+    pub min_size_px: Option<(u32, u32)>,
+    pub max_size_px: Option<(u32, u32)>,
+    pub always_on_top: bool,
+    pub initial_state: WindowState,
+    pub resize_border_px: u32,
 }
 
 impl<'a> WindowDescriptor<'a> {
-    /// 既定設定（表示・リサイズ可・メインウィンドウ・位置自動）で記述子を構築します。
+    /// 既定設定（表示・リサイズ可・`Frameless`・メインウィンドウ・位置自動）で記述子を構築します。
     pub const fn new(title: &'a str, width_px: u32, height_px: u32) -> Self {
         Self {
             title,
@@ -56,6 +65,13 @@ impl<'a> WindowDescriptor<'a> {
             resizable: true,
             kind: WindowKind::MainWindow,
             visibility: WindowVisibility::Visible,
+            chrome_mode: WindowChromeMode::Frameless,
+            center_on_screen: false,
+            min_size_px: None,
+            max_size_px: None,
+            always_on_top: false,
+            initial_state: WindowState::Normal,
+            resize_border_px: 6,
         }
     }
 
@@ -81,6 +97,62 @@ impl<'a> WindowDescriptor<'a> {
     /// 初期表示状態を指定します。
     pub const fn with_visibility(self, visibility: WindowVisibility) -> Self {
         Self { visibility, ..self }
+    }
+
+    /// 外枠クロームモードを指定します。
+    pub const fn with_chrome_mode(self, chrome_mode: WindowChromeMode) -> Self {
+        Self {
+            chrome_mode,
+            ..self
+        }
+    }
+
+    /// 初期表示時にモニター作業領域の中央へ配置するかを指定します。
+    pub const fn with_center_on_screen(self, center_on_screen: bool) -> Self {
+        Self {
+            center_on_screen,
+            ..self
+        }
+    }
+
+    /// 最小クライアントサイズ（物理ピクセル）を指定します。
+    pub const fn with_min_size(self, min_w_px: u32, min_h_px: u32) -> Self {
+        Self {
+            min_size_px: Some((min_w_px, min_h_px)),
+            ..self
+        }
+    }
+
+    /// 最大クライアントサイズ（物理ピクセル）を指定します。
+    pub const fn with_max_size(self, max_w_px: u32, max_h_px: u32) -> Self {
+        Self {
+            max_size_px: Some((max_w_px, max_h_px)),
+            ..self
+        }
+    }
+
+    /// 最前面固定（TopMost）を指定します。
+    pub const fn with_always_on_top(self, always_on_top: bool) -> Self {
+        Self {
+            always_on_top,
+            ..self
+        }
+    }
+
+    /// 初期ウィンドウ状態を指定します。
+    pub const fn with_initial_state(self, initial_state: WindowState) -> Self {
+        Self {
+            initial_state,
+            ..self
+        }
+    }
+
+    /// `Frameless` かつリサイズ可能時の外周ヒット幅（論理 px）を指定します。
+    pub const fn with_resize_border_px(self, resize_border_px: u32) -> Self {
+        Self {
+            resize_border_px,
+            ..self
+        }
     }
 }
 
@@ -176,6 +248,7 @@ pub enum CursorIcon {
     ResizeNWSE,
     ResizeNESW,
     NotAllowed,
+    Hidden,
 }
 
 /// 現在稼働中の PAL バックエンド種別です。

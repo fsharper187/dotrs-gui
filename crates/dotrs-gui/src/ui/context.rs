@@ -213,6 +213,49 @@ impl<'a, C: UiCmd> ControlCtx<'a, C> {
         }
         self.memory.take_dropped_payload::<T>()
     }
+
+    /// このコントロールが `Tab` キーを優先消費することを登録します。
+    pub fn register_tab_capturer(&mut self) {
+        self.memory.register_tab_capturer(self.resp.id);
+    }
+
+    /// このコントロールが今フレームの `Tab` キーを消費済みと通知します。
+    pub fn mark_tab_consumed(&mut self) {
+        self.memory.frame.tab_consumed_by_widget = true;
+        for (k, _, c) in &mut self.memory.frame.keys {
+            if *k == KeyCode::Tab {
+                *c = true;
+            }
+        }
+    }
+
+    /// 現在 IME プリエディット変換中かを返します。
+    pub fn is_ime_composing(&self) -> bool {
+        self.memory.ime_preedit.is_composing()
+    }
+
+    /// 現在の IME プリエディット状態を参照します。
+    pub const fn ime_preedit(&self) -> &crate::ui::ime_preedit_view::ImePreeditState {
+        &self.memory.ime_preedit
+    }
+
+    /// ドロップ座標が自身矩形内かつ上位レイヤ非遮蔽の場合のみファイルパス配列を返します。
+    pub fn dropped_files_here(&self) -> &[alloc::string::String] {
+        if self.memory.frame.dropped_files.is_empty() {
+            return &[];
+        }
+        let (Some(pos), Some(eff)) = (self.memory.frame.dropped_pos_px, self.eff_rect) else {
+            return &[];
+        };
+        if self
+            .memory
+            .is_pos_over_unoccluded(self.resp.id, self.resp.layer, eff, pos)
+        {
+            self.memory.frame.dropped_files.as_slice()
+        } else {
+            &[]
+        }
+    }
 }
 
 /// 公開コントロール自作基盤・整数レイアウト・4 段 Z レイヤを統合するフレーム構築文脈。
@@ -376,6 +419,41 @@ impl<'m, C: UiCmd> Ui<'m, C> {
 
     pub fn request_repaint(&mut self) {
         self.needs_repaint = true;
+    }
+
+    /// 現在ウィンドウがキーボードフォーカスを保持しているかを返します。
+    pub const fn is_window_focused(&self) -> bool {
+        self.memory.window_focused
+    }
+
+    /// 現在 IME 未確定文字列を変換中かを返します。
+    pub fn is_ime_composing(&self) -> bool {
+        self.memory.ime_preedit.is_composing()
+    }
+
+    /// 現在の IME プリエディット状態を参照します。
+    pub const fn ime_preedit(&self) -> &crate::ui::ime_preedit_view::ImePreeditState {
+        &self.memory.ime_preedit
+    }
+
+    /// `Tab` / `Shift + Tab` によるフォーカス巡回が有効かを返します。
+    pub const fn tab_navigation(&self) -> bool {
+        self.memory.tab_navigation_enabled
+    }
+
+    /// `Tab` / `Shift + Tab` によるフォーカス巡回の有効・無効を切り替えます。
+    pub fn set_tab_navigation(&mut self, enabled: bool) {
+        self.memory.tab_navigation_enabled = enabled;
+    }
+
+    /// 今フレームに届いた OS ドロップファイルのパス一覧を返します。
+    pub fn dropped_files(&self) -> &[alloc::string::String] {
+        self.memory.frame.dropped_files.as_slice()
+    }
+
+    /// 今フレームの OS ファイルドロップ座標（物理 px）を返します。
+    pub const fn dropped_files_pos_px(&self) -> Option<PointPx> {
+        self.memory.frame.dropped_pos_px
     }
 
     pub fn with_id<K: IntoControlKey>(&mut self, key: K, f: impl FnOnce(&mut Ui<C>)) {

@@ -1,16 +1,16 @@
-//! `dotrs-gui` `v1.0.0` で凍結されるバージョン情報およびバイナリ ABI 定数です。
+//! `dotrs-gui` `v1.1.0` のバージョン情報およびバイナリ ABI 定数です。
 
 /// `DisplayList` v1 / `DGUIRC` / `DGUIRP` / コンポジタ共有リングの安定バイナリ ABI 世代番号です。
 pub const DOTRS_GUI_ABI_VERSION: u32 = 1;
 
 /// `dotrs-gui` のセマンティックバージョン文字列です。
-pub const DOTRS_GUI_VERSION: &str = "1.0.0";
+pub const DOTRS_GUI_VERSION: &str = "1.1.0";
 
 /// セマンティックバージョンのメジャー番号です。
 pub const DOTRS_GUI_VERSION_MAJOR: u16 = 1;
 
 /// セマンティックバージョンのマイナー番号です。
-pub const DOTRS_GUI_VERSION_MINOR: u16 = 0;
+pub const DOTRS_GUI_VERSION_MINOR: u16 = 1;
 
 /// セマンティックバージョンのパッチ番号です。
 pub const DOTRS_GUI_VERSION_PATCH: u16 = 0;

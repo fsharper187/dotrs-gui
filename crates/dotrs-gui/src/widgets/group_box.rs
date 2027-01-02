@@ -3,6 +3,7 @@
 use crate::color::{ColorBgra8, RectPx};
 use crate::resources::FontSlotId;
 use crate::ui::context::Ui;
+use crate::ui::insets::Insets;
 use crate::ui::painter::Painter;
 use crate::ui::types::{Sense, SizeSpec, UiCmd, resolve_control_id};
 use crate::widgets::label::{LabelAlignH, LabelText, default_text_key, render_text_in_rect};
@@ -37,8 +38,7 @@ pub struct GroupBox<T> {
     size: SizeSpec,
     fill_color: Option<ColorBgra8>,
     border_override: Option<Option<(u16, ColorBgra8)>>,
-    pad_x_logical: i32,
-    pad_y_logical: i32,
+    pad_insets: Insets,
     enabled: bool,
     clip_children: bool,
     font_slot: FontSlotId,
@@ -53,8 +53,7 @@ impl<T> GroupBox<T> {
             size: SizeSpec::Fill,
             fill_color: None,
             border_override: None,
-            pad_x_logical: DEFAULT_PAD_LOGICAL,
-            pad_y_logical: DEFAULT_PAD_LOGICAL,
+            pad_insets: Insets::all(DEFAULT_PAD_LOGICAL),
             enabled: true,
             clip_children: true,
             font_slot: FontSlotId::TIER0,
@@ -94,15 +93,19 @@ impl<T> GroupBox<T> {
 
     /// 上下左右共通の内側パディング（論理 px）を設定する。
     pub const fn padding(mut self, padding_logical_px: i32) -> Self {
-        self.pad_x_logical = padding_logical_px;
-        self.pad_y_logical = padding_logical_px;
+        self.pad_insets = Insets::all(padding_logical_px);
         self
     }
 
     /// 水平・垂直それぞれの内側パディング（論理 px）を設定する。
     pub const fn padding_xy(mut self, pad_x: i32, pad_y: i32) -> Self {
-        self.pad_x_logical = pad_x;
-        self.pad_y_logical = pad_y;
+        self.pad_insets = Insets::xy(pad_x, pad_y);
+        self
+    }
+
+    /// 4 辺個別の内側パディング（`Insets` / `Padding` / タプル等）を設定する。
+    pub fn padding_insets(mut self, padding: impl Into<Insets>) -> Self {
+        self.pad_insets = padding.into();
         self
     }
 
@@ -167,8 +170,7 @@ impl<T> GroupBox<T> {
             }
         });
 
-        let pad_x_px = ui.scale_px(self.pad_x_logical.max(0)).max(0);
-        let pad_y_px = ui.scale_px(self.pad_y_logical.max(0)).max(0);
+        let pad_px = self.pad_insets.to_px(ui.dpi_scale_q8_8());
         let indent_px = ui.scale_px(TITLE_INDENT_LOGICAL).max(0);
         let gap_pad_px = ui.scale_px(TITLE_GAP_PAD_LOGICAL).max(0);
 
@@ -178,8 +180,7 @@ impl<T> GroupBox<T> {
             title_w_u32,
             line_h,
             border_t,
-            pad_x_px,
-            pad_y_px,
+            pad_px,
             indent_px,
             gap_pad_px,
         );
@@ -257,21 +258,29 @@ fn compute_group_box_geometry(
     title_w_u32: u32,
     line_h: i32,
     border_t: u32,
-    pad_x_px: i32,
-    pad_y_px: i32,
+    pad_px: (u32, u32, u32, u32),
     indent_px: i32,
     gap_pad_px: i32,
 ) -> GroupBoxGeometry {
     let bt_i = border_t.min(i32::MAX as u32) as i32;
+    let (pl_u, pt_u, pr_u, pb_u) = pad_px;
+    let (pl, pt, pr, pb) = (
+        pl_u.min(i32::MAX as u32) as i32,
+        pt_u.min(i32::MAX as u32) as i32,
+        pr_u.min(i32::MAX as u32) as i32,
+        pb_u.min(i32::MAX as u32) as i32,
+    );
 
     if !has_title {
-        let inset_x = bt_i.saturating_add(pad_x_px).max(0) as u32;
-        let inset_y = bt_i.saturating_add(pad_y_px).max(0) as u32;
+        let off_l = bt_i.saturating_add(pl).max(0) as u32;
+        let off_r = bt_i.saturating_add(pr).max(0) as u32;
+        let off_t = bt_i.saturating_add(pt).max(0) as u32;
+        let off_b = bt_i.saturating_add(pb).max(0) as u32;
         let inner_rect = RectPx::new(
-            outer.x.saturating_add(inset_x.min(outer.width / 2) as i32),
-            outer.y.saturating_add(inset_y.min(outer.height / 2) as i32),
-            outer.width.saturating_sub(inset_x.saturating_mul(2)),
-            outer.height.saturating_sub(inset_y.saturating_mul(2)),
+            outer.x.saturating_add(off_l.min(outer.width) as i32),
+            outer.y.saturating_add(off_t.min(outer.height) as i32),
+            outer.width.saturating_sub(off_l.saturating_add(off_r)),
+            outer.height.saturating_sub(off_t.saturating_add(off_b)),
         );
         return GroupBoxGeometry {
             frame_rect: outer,
@@ -328,10 +337,10 @@ fn compute_group_box_geometry(
         .y
         .saturating_add(line_h.max(0))
         .max(frame_rect.y.saturating_add(bt_i))
-        .saturating_add(pad_y_px);
-    let inner_left = frame_rect.x.saturating_add(bt_i).saturating_add(pad_x_px);
-    let inner_right = frame_right_i.saturating_sub(bt_i).saturating_sub(pad_x_px);
-    let inner_bottom = frame_bottom_i.saturating_sub(bt_i).saturating_sub(pad_y_px);
+        .saturating_add(pt);
+    let inner_left = frame_rect.x.saturating_add(bt_i).saturating_add(pl);
+    let inner_right = frame_right_i.saturating_sub(bt_i).saturating_sub(pr);
+    let inner_bottom = frame_bottom_i.saturating_sub(bt_i).saturating_sub(pb);
     let inner_w = i64::from(inner_right)
         .saturating_sub(i64::from(inner_left))
         .max(0) as u32;

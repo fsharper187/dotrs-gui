@@ -8,7 +8,8 @@
 - **DisplayList v1**: 48 バイト自己検証封筒（`DGUIDL` ヘッダ・`XxHash64`・32 バイト均一コマンドスロット・全 8 オペコード・16 バイト文字単位色付きグリフ・Quota 検証・Zstd 対応）
 - **FPU ゼロ `CpuBackend`**: 64x64 Dirty Tile 追跡・オクルージョンカリング・`Tier0Font` / `DfntFont` 描画・Write-Only フラッシュ
 - **`v0.2.0` GPU 統合と縮退**: `dotrs-gpu` 統合 `GpuBackend` Early-Z 2 パス描画、`SpirvBuilder` 内蔵シェーダ群、48 バイト `PipelineCache`、`GpuGlyphAtlas`、および GPU 未対応環境での `CpuBackend` 透過的自動縮退
-- **`dotrs-gui-pal` 完全隔離アーキテクチャ**: ワークスペース内で `unsafe` と OS `#[cfg]` を `crates/dotrs-gui-pal` に完全隔離。Windows では `kernel32.dll` のみの静的インポートから `user32.dll` / `gdi32.dll` / 任意の `imm32.dll` を動的ロード（`LOAD_LIBRARY_SEARCH_SYSTEM32`）し、Linux では `libc` のみの静的リンクから `libwayland-client.so.0` / `libxcb.so.1` を実行時動的ロード（`Auto` 時は `Wayland -> XCB -> Headless` の順で自動選択）
+- **`v1.1.0` 機能拡張**: 2 層ウィンドウ設計（既定 `Frameless` 土台 `WindowOptions` ＋ 上位枠 `WindowFrame`［`OsDefault` / `Minimal` / `DotrsSlim` / `Windows`］、`TitleBar`、`CaptionButtons`、動的 `resizable`、余白ドラッグ移動、`Alt + Enter` 全画面、`on_close_requested`）、単一 `GuiRenderer` 共有マルチ `MainWindow`（`MultiWindowSession`）と 0 コピー横断タブ D&D（`TabTearOffEvent` / `TabExternalDropEvent`）、4 辺個別 `Insets` / `Padding` / `Margin` と自動伸長 `DockStyle`、`Tab` 階層制御 / `Esc` 非干渉 / ATOK 共存インライン IME 下線描画、可変 `FileDropQuota` 付き OS ファイル D&D、`EventDriven` 自動起床 `FrameCaptureHub`、`CapturedFrame::try_crop_rect`、および `#[cfg(feature = "gpu")]` 非ブロッキング `GpuFrameTap` / `GpuFrameExportRing`
+- **`dotrs-gui-pal` 完全隔離アーキテクチャ**: ワークスペース内で `unsafe` と OS `#[cfg]` を `crates/dotrs-gui-pal` に完全隔離。Windows では `kernel32.dll` のみの静的インポートから `user32.dll` / `gdi32.dll` / 任意の `shell32.dll` / `imm32.dll` を動的ロード（`LOAD_LIBRARY_SEARCH_SYSTEM32`）し、Linux では `libc` のみの静的リンクから `libwayland-client.so.0` / `libxcb.so.1` を実行時動的ロード（`Auto` 時は `Wayland -> XCB -> Headless` の順で自動選択）
 
 ## ビルドと検証コマンド
 

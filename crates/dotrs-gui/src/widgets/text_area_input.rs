@@ -160,6 +160,9 @@ pub(super) fn handle_ta_keyboard<D: TextAreaDoc, C: UiCmd>(
     max_cols: Option<u32>,
     cur_clip: ClipRectPx,
 ) -> (bool, bool) {
+    if ctx.is_ime_composing() && !spec.read_only {
+        return (false, false);
+    }
     let mut keys = Vec::new();
     ctx.for_each_key_down(|k, m| keys.push((k, m)));
     let had_sc = ctx.has_shortcut_keydown_this_frame();
@@ -167,6 +170,25 @@ pub(super) fn handle_ta_keyboard<D: TextAreaDoc, C: UiCmd>(
     let page_rows = ((inner_h.max(1) as u32) / (line_h.max(1) as u32)).max(1);
     let (mut changed, mut moved, mut saw_enter) = (false, false, false);
     for (k, m) in keys {
+        if k == KeyCode::Tab
+            && spec.accepts_tab
+            && !spec.read_only
+            && !m.contains(KeyMod::CTRL)
+            && !m.contains(KeyMod::ALT)
+            && !m.contains(KeyMod::SHIFT)
+        {
+            let ec =
+                state
+                    .edit
+                    .apply_edit(&spec.doc, &state.grid, Some(("\t", true)), false, false);
+            changed |= ec;
+            moved |= ec;
+            ctx.mark_tab_consumed();
+            if ec {
+                relayout_ta(spec, metrics, state, ctx, max_cols, cur_clip);
+            }
+            continue;
+        }
         saw_enter |= k == KeyCode::Enter;
         match dispatch_ta_key(
             &spec.doc,

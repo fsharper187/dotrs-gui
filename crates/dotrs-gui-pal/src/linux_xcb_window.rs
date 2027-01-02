@@ -8,6 +8,7 @@ use core::ffi::c_void;
 use crate::bare_metal::validate_bgra_buffer;
 use crate::error::{PalError, PalErrorKind, PalResult};
 use crate::event::PalEvent;
+use crate::linux_chrome::{LinuxWinMeta, XcbChromeExt};
 use crate::linux_dl;
 use crate::linux_xcb_events::{self as xcb_ev, XcbWindowSlot};
 use crate::linux_xcb_ffi::{self as ffi, XcbFfi};
@@ -15,36 +16,46 @@ use crate::types::{
     CursorIcon, DPI_SCALE_100_Q8_8, DirtyRectPx, PalWindowId, RawSurfaceToken, WindowDescriptor,
     WindowKind, WindowSizePx, WindowVisibility,
 };
+use crate::window_ext::{FileDropQuota, ScreenPointPx, WindowChromeMode, clamp_dropped_paths};
 
-const fn stale_err() -> PalError {
+pub(crate) const fn stale_err() -> PalError {
     PalError::from_static(
         PalErrorKind::StaleWindowId,
         "指定ウィンドウは既に破棄されているか無効です",
     )
 }
 
-struct XcbAtoms {
-    wm_protocols: u32,
-    wm_delete_window: u32,
-    net_wm_name: u32,
-    utf8_string: u32,
-    net_wm_window_type: u32,
-    net_wm_window_type_utility: u32,
+pub(crate) struct XcbAtoms {
+    pub(crate) wm_protocols: u32,
+    pub(crate) wm_delete_window: u32,
+    pub(crate) net_wm_name: u32,
+    pub(crate) utf8_string: u32,
+    pub(crate) net_wm_window_type: u32,
+    pub(crate) net_wm_window_type_utility: u32,
+    pub(crate) motif_wm_hints: u32,
+    pub(crate) net_wm_state: u32,
+    pub(crate) net_wm_state_fullscreen: u32,
+    pub(crate) net_wm_state_max_h: u32,
+    pub(crate) net_wm_state_max_v: u32,
+    pub(crate) net_wm_state_above: u32,
+    pub(crate) net_wm_moveresize: u32,
 }
 
 /// XCB（`libxcb.so.1` 単体動的ロード）バックエンドです。
 pub(crate) struct XcbPal {
-    ffi: XcbFfi,
-    conn: *mut c_void,
-    root: u32,
+    pub(crate) ffi: XcbFfi,
+    pub(crate) ext: XcbChromeExt,
+    pub(crate) conn: *mut c_void,
+    pub(crate) root: u32,
     root_visual: u32,
     root_depth: u8,
     black_pixel: u32,
-    atoms: XcbAtoms,
-    slots: Vec<XcbWindowSlot>,
-    events: VecDeque<PalEvent>,
+    pub(crate) atoms: XcbAtoms,
+    pub(crate) slots: Vec<XcbWindowSlot>,
+    pub(crate) events: VecDeque<PalEvent>,
     scratch_bgra: Vec<u8>,
     clipboard: Option<String>,
+    pub(crate) drop_quota: FileDropQuota,
 }
 
 impl XcbPal {
@@ -56,7 +67,9 @@ impl XcbPal {
                 "DISPLAY が未設定です",
             ));
         }
-        let xf = XcbFfi::try_load(soname_override.unwrap_or(ffi::DEFAULT_XCB_SONAME))?;
+        let soname = soname_override.unwrap_or(ffi::DEFAULT_XCB_SONAME);
+        let xf = XcbFfi::try_load(soname)?;
+        let ext = XcbChromeExt::load(soname);
         let mut screen_num: i32 = 0;
         let conn = unsafe { (xf.connect)(core::ptr::null(), &mut screen_num) };
         if conn.is_null() {
@@ -112,9 +125,17 @@ impl XcbPal {
                 conn,
                 b"_NET_WM_WINDOW_TYPE_UTILITY",
             ),
+            motif_wm_hints: Self::intern_atom(&xf, conn, b"_MOTIF_WM_HINTS"),
+            net_wm_state: Self::intern_atom(&xf, conn, b"_NET_WM_STATE"),
+            net_wm_state_fullscreen: Self::intern_atom(&xf, conn, b"_NET_WM_STATE_FULLSCREEN"),
+            net_wm_state_max_h: Self::intern_atom(&xf, conn, b"_NET_WM_STATE_MAXIMIZED_HORZ"),
+            net_wm_state_max_v: Self::intern_atom(&xf, conn, b"_NET_WM_STATE_MAXIMIZED_VERT"),
+            net_wm_state_above: Self::intern_atom(&xf, conn, b"_NET_WM_STATE_ABOVE"),
+            net_wm_moveresize: Self::intern_atom(&xf, conn, b"_NET_WM_MOVERESIZE"),
         };
         Ok(Self {
             ffi: xf,
+            ext,
             conn,
             root: screen.root,
             root_visual: screen.root_visual,
@@ -125,6 +146,7 @@ impl XcbPal {
             events: VecDeque::new(),
             scratch_bgra: Vec::new(),
             clipboard: None,
+            drop_quota: FileDropQuota::DEFAULT,
         })
     }
 
@@ -142,7 +164,7 @@ impl XcbPal {
         atom
     }
 
-    unsafe fn set_prop_u32(&self, xid: u32, prop: u32, ty: u32, data: &[u32]) {
+    pub(crate) unsafe fn set_prop_u32(&self, xid: u32, prop: u32, ty: u32, data: &[u32]) {
         if prop != 0
             && ty != 0
             && let Ok(len) = u32::try_from(data.len())
@@ -162,7 +184,7 @@ impl XcbPal {
         }
     }
 
-    unsafe fn set_prop_bytes(&self, xid: u32, prop: u32, ty: u32, data: &[u8]) {
+    pub(crate) unsafe fn set_prop_bytes(&self, xid: u32, prop: u32, ty: u32, data: &[u8]) {
         if prop != 0 && ty != 0 {
             let len = u32::try_from(data.len()).unwrap_or(u32::MAX);
             let _ = unsafe {
@@ -305,11 +327,27 @@ impl XcbPal {
                     );
                 }
             }
+            if desc.chrome_mode == WindowChromeMode::Frameless && self.atoms.motif_wm_hints != 0 {
+                self.set_prop_u32(
+                    xid,
+                    self.atoms.motif_wm_hints,
+                    self.atoms.motif_wm_hints,
+                    &[2, 0, 0, 0, 0],
+                );
+            }
             if matches!(desc.visibility, WindowVisibility::Visible) {
                 let _ = (self.ffi.map_window)(self.conn, xid);
             }
             let _ = (self.ffi.flush)(self.conn);
         }
+        let meta = LinuxWinMeta::new(
+            desc.chrome_mode,
+            desc.resizable,
+            desc.min_size_px,
+            desc.max_size_px,
+            ScreenPointPx::new(x_i16 as i32, y_i16 as i32),
+            desc.always_on_top,
+        );
         if let Some((idx, slot)) = self.slots.iter_mut().enumerate().find(|(_, s)| !s.alive) {
             let index = u32::try_from(idx)
                 .map_err(|_| PalError::from_static(PalErrorKind::OutOfBounds, "上限超過"))?;
@@ -319,6 +357,7 @@ impl XcbPal {
             slot.gc = gc;
             slot.width_px = desc.width_px;
             slot.height_px = desc.height_px;
+            slot.meta = meta;
             return Ok(PalWindowId::from_parts(index, slot.generation));
         }
         let index = u32::try_from(self.slots.len())
@@ -331,6 +370,7 @@ impl XcbPal {
             gc,
             width_px: desc.width_px,
             height_px: desc.height_px,
+            meta,
         });
         Ok(PalWindowId::from_parts(index, 1))
     }
@@ -442,8 +482,27 @@ impl XcbPal {
     }
 
     pub(crate) fn try_inject_event(&mut self, event: PalEvent) -> PalResult<()> {
-        self.events.push_back(event);
+        let ev = match event {
+            PalEvent::FilesDropped {
+                window,
+                paths,
+                x_px,
+                y_px,
+            } => PalEvent::FilesDropped {
+                window,
+                paths: clamp_dropped_paths(paths, self.drop_quota),
+                x_px,
+                y_px,
+            },
+            other => other,
+        };
+        self.events.push_back(ev);
         Ok(())
+    }
+
+    pub(crate) fn slot_mut(&mut self, id: PalWindowId) -> Option<&mut XcbWindowSlot> {
+        let s = self.slots.get_mut(usize::try_from(id.index).ok()?)?;
+        (s.alive && s.generation == id.generation && id.generation != 0).then_some(s)
     }
 
     pub(crate) fn try_clipboard_text(&mut self) -> PalResult<Option<String>> {
@@ -521,7 +580,7 @@ impl XcbPal {
         }
     }
 
-    fn slot(&self, id: PalWindowId) -> Option<&XcbWindowSlot> {
+    pub(crate) fn slot(&self, id: PalWindowId) -> Option<&XcbWindowSlot> {
         let s = self.slots.get(usize::try_from(id.index).ok()?)?;
         (s.alive && s.generation == id.generation && id.generation != 0).then_some(s)
     }

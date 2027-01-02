@@ -51,6 +51,7 @@ pub struct ToolBar {
     key_stable: bool,
     orientation: ToolBarOrientation,
     bar_thickness_logical: i32,
+    size: Option<SizeSpec>,
     icon_size_logical: i32,
     tooltip_delay: TooltipDelay,
     font_slot: FontSlotId,
@@ -66,6 +67,7 @@ impl ToolBar {
             key_stable,
             orientation: ToolBarOrientation::Horizontal,
             bar_thickness_logical: DEFAULT_BAR_THICKNESS_LOGICAL,
+            size: None,
             icon_size_logical: DEFAULT_ICON_SIZE_LOGICAL,
             tooltip_delay: TooltipDelay::default(),
             font_slot: FontSlotId::TIER0,
@@ -84,6 +86,11 @@ impl ToolBar {
     /// バー交差軸の厚み（論理 px）を指定する。
     pub const fn bar_thickness(mut self, logical_px: i32) -> Self {
         self.bar_thickness_logical = logical_px;
+        self
+    }
+    /// 要求サイズを明示指定する。
+    pub const fn size(mut self, size: SizeSpec) -> Self {
+        self.size = Some(size);
         self
     }
     /// アイコン描画寸法（論理 px）を指定する。
@@ -118,13 +125,17 @@ impl ToolBar {
         let thick_px = ui.scale_px(thick_l).max(1) as u32;
         let avail = ui.avail_rect();
         let horiz = self.orientation == ToolBarOrientation::Horizontal;
-        let bar_size = if horiz && (avail.height == 0 || avail.height >= thick_px) {
-            SizeSpec::fill_width(thick_l)
-        } else if !horiz && (avail.width == 0 || avail.width >= thick_px) {
-            SizeSpec::fill_height(thick_l)
-        } else {
-            SizeSpec::Fill
-        };
+        let bar_size = self.size.unwrap_or_else(|| {
+            if ui.layout.has_precomputed_cell() {
+                SizeSpec::Fill
+            } else if horiz && (avail.height == 0 || avail.height >= thick_px) {
+                SizeSpec::fill_width(thick_l)
+            } else if !horiz && (avail.width == 0 || avail.width >= thick_px) {
+                SizeSpec::fill_height(thick_l)
+            } else {
+                SizeSpec::Fill
+            }
+        });
         let rect = ui.allocate_space(bar_size);
         let theme = *ui.theme();
         let bw = ui.scale_px(theme.border_width_logical as i32).max(1) as u32;

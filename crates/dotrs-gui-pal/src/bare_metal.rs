@@ -12,6 +12,9 @@ use crate::types::{
     CursorIcon, DirtyRectPx, PalWindowId, RawSurfaceToken, WindowDescriptor, WindowKind,
     WindowSizePx,
 };
+use crate::window_ext::{
+    FileDropQuota, ScreenPointPx, ScreenRectPx, WindowChromeMode, WindowState, clamp_dropped_paths,
+};
 
 const STATE_UNINIT: u8 = 0;
 const STATE_INITING: u8 = 1;
@@ -129,6 +132,7 @@ pub(crate) struct BareMetalPal {
     info: BareMetalDisplayInfo,
     slots: Vec<BareMetalWindowSlot>,
     injected_events: VecDeque<PalEvent>,
+    drop_quota: FileDropQuota,
 }
 
 impl BareMetalPal {
@@ -148,6 +152,7 @@ impl BareMetalPal {
             info,
             slots: Vec::new(),
             injected_events: VecDeque::new(),
+            drop_quota: FileDropQuota::DEFAULT,
         })
     }
 
@@ -332,8 +337,51 @@ impl BareMetalPal {
     }
 
     pub(crate) fn try_inject_event(&mut self, event: PalEvent) -> PalResult<()> {
-        self.injected_events.push_back(event);
+        let ev = match event {
+            PalEvent::FilesDropped {
+                window,
+                paths,
+                x_px,
+                y_px,
+            } => PalEvent::FilesDropped {
+                window,
+                paths: clamp_dropped_paths(paths, self.drop_quota),
+                x_px,
+                y_px,
+            },
+            other => other,
+        };
+        self.injected_events.push_back(ev);
         Ok(())
+    }
+
+    pub(crate) const fn file_drop_quota(&self) -> FileDropQuota {
+        self.drop_quota
+    }
+    pub(crate) fn set_file_drop_quota(&mut self, q: FileDropQuota) {
+        self.drop_quota = q;
+    }
+    pub(crate) fn try_window_client_screen_rect(&self, w: PalWindowId) -> PalResult<ScreenRectPx> {
+        let s = self
+            .slot(w)
+            .ok_or_else(|| PalError::from_static(PalErrorKind::StaleWindowId, "無効ウィンドウ"))?;
+        Ok(ScreenRectPx::new(s.x_px, s.y_px, s.width_px, s.height_px))
+    }
+    pub(crate) fn try_window_chrome_mode(&self, w: PalWindowId) -> PalResult<WindowChromeMode> {
+        self.is_window_alive(w)
+            .then_some(WindowChromeMode::Frameless)
+            .ok_or_else(|| PalError::from_static(PalErrorKind::StaleWindowId, "無効ウィンドウ"))
+    }
+    pub(crate) fn try_window_state(&self, w: PalWindowId) -> PalResult<WindowState> {
+        self.is_window_alive(w)
+            .then_some(WindowState::Fullscreen)
+            .ok_or_else(|| PalError::from_static(PalErrorKind::StaleWindowId, "無効ウィンドウ"))
+    }
+    pub(crate) fn try_window_position_px(&self, w: PalWindowId) -> PalResult<ScreenPointPx> {
+        let s = self
+            .slot(w)
+            .ok_or_else(|| PalError::from_static(PalErrorKind::StaleWindowId, "無効ウィンドウ"))?;
+        Ok(ScreenPointPx::new(s.x_px, s.y_px))
     }
 
     pub(crate) fn try_clipboard_text(&mut self) -> PalResult<Option<String>> {

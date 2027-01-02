@@ -65,11 +65,13 @@ fn probe_capture_and_bridge() -> u64 {
     acc = acc.wrapping_add(st.presented_frames.wrapping_add(st.scheduled_readbacks));
 
     let info = FrameCaptureInfo {
+        window_id: dotrs_gui_pal::PalWindowId::from_parts(0, 0),
         frame_seq: 1,
         pts_micros: 16_000,
         width_px: 8,
         height_px: 2,
         dirty_tile_count: 1,
+        dropped_frames_delta: 0,
     };
     let mut strided = vec![0xAAu8; 64 * 2];
     for y in 0..2usize {

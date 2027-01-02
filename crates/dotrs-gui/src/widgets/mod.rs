@@ -42,11 +42,16 @@ pub use crate::widgets::slider::Slider;
 pub use crate::widgets::split_container::{SplitAxis, SplitContainer, SplitContainerResponse};
 pub use crate::widgets::status_bar::{StatusBar, StatusBarScope, StatusSegmentWidth};
 pub use crate::widgets::stream_view::{StreamScaleMode, StreamView};
-pub use crate::widgets::tab_control::{TabControl, TabControlResponse, TabItem, TabStripSide};
+pub use crate::widgets::tab_control::{
+    TabControl, TabControlResponse, TabExternalDropEvent, TabItem, TabStripSide, TabTearOffEvent,
+};
 pub use crate::widgets::text_area::{TextArea, TextAreaResponse};
 pub use crate::widgets::text_area_ops::{TextAreaDoc, TextSelectionMode};
 pub use crate::widgets::text_box::{TextBox, TextBoxResponse};
 pub use crate::widgets::text_edit_core::TextUndoStack;
+pub use crate::widgets::title_bar::{
+    CaptionButtonMask, CaptionButtons, CaptionButtonsResponse, TitleBar, TitleBarResponse,
+};
 pub use crate::widgets::toggle_switch::{ToggleLabelPlacement, ToggleSwitch, ToggleSwitchResponse};
 pub use crate::widgets::tool_bar::{ToolBar, ToolBarOrientation, ToolBarResponse, ToolBarScope};
 pub use crate::widgets::tool_window::{
@@ -59,6 +64,7 @@ pub use crate::widgets::tree_view::{
 pub use crate::widgets::virtual_list::{
     ListSelectionMode, VirtualList, VirtualListResponse, VirtualRowCtx,
 };
+pub use crate::widgets::window_frame::{WindowFrame, WindowFrameResponse, WindowFrameStyle};
 
 pub mod button;
 pub mod canvas_view;
@@ -93,13 +99,16 @@ pub mod text_area;
 pub mod text_area_ops;
 pub mod text_box;
 pub mod text_edit_core;
+pub mod title_bar;
 pub mod toggle_switch;
 pub mod tool_bar;
 pub mod tool_window;
 pub mod tooltip;
 pub mod tree_view;
 pub mod virtual_list;
+pub mod window_frame;
 
+pub(crate) mod text_rect_edit;
 pub(crate) mod window_chrome;
 
 mod canvas_view_core;
@@ -118,7 +127,6 @@ mod property_grid_core;
 mod property_grid_paint;
 mod tab_control_draw;
 mod text_area_input;
-mod text_rect_edit;
 mod tree_view_core;
 mod tree_view_paint;
 mod tree_view_walk;

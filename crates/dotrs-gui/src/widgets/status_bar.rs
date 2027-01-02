@@ -63,6 +63,7 @@ pub struct StatusBar<L> {
     key_stable: bool,
     main_text: L,
     height_logical: i32,
+    size: Option<SizeSpec>,
     font_slot: FontSlotId,
     ppem_px: u16,
 }
@@ -76,6 +77,7 @@ impl<L: LabelText> StatusBar<L> {
             key_stable,
             main_text,
             height_logical: DEFAULT_HEIGHT_LOGICAL,
+            size: None,
             font_slot: FontSlotId::TIER0,
             ppem_px: 0,
         }
@@ -84,6 +86,12 @@ impl<L: LabelText> StatusBar<L> {
     /// バー高（論理 px）を指定する。
     pub const fn height(mut self, height_logical_px: i32) -> Self {
         self.height_logical = height_logical_px;
+        self
+    }
+
+    /// 要求サイズを明示指定する。
+    pub const fn size(mut self, size: SizeSpec) -> Self {
+        self.size = Some(size);
         self
     }
 
@@ -111,11 +119,13 @@ impl<L: LabelText> StatusBar<L> {
         let height_logical = self.height_logical.max(1);
         let h_px = ui.scale_px(height_logical).max(1) as u32;
         let avail = ui.avail_rect();
-        let bar_size = if avail.height > 0 && avail.height < h_px {
-            SizeSpec::Fill
-        } else {
-            SizeSpec::fill_width(height_logical)
-        };
+        let bar_size = self.size.unwrap_or_else(|| {
+            if ui.layout.has_precomputed_cell() || (avail.height > 0 && avail.height < h_px) {
+                SizeSpec::Fill
+            } else {
+                SizeSpec::fill_width(height_logical)
+            }
+        });
 
         let key = RawControlKey(self.key_hash, self.key_stable);
         let main_text = self.main_text;

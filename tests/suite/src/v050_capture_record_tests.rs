@@ -53,11 +53,13 @@ fn ok<T, E>(r: Result<T, E>, msg: &'static str) -> Result<T, &'static str> {
 
 const fn info(seq: u64, pts: u64, w: u32, h: u32) -> FrameCaptureInfo {
     FrameCaptureInfo {
+        window_id: dotrs_gui_pal::PalWindowId::from_parts(0, 0),
         frame_seq: seq,
         pts_micros: pts,
         width_px: w,
         height_px: h,
         dirty_tile_count: 1,
+        dropped_frames_delta: 0,
     }
 }
 

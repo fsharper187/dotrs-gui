@@ -17,6 +17,9 @@ pub use crate::types::{
     PalCreateOptions, PalWindowId, RawSurfaceToken, WindowDescriptor, WindowKind, WindowSizePx,
     WindowVisibility,
 };
+pub use crate::window_ext::{
+    FileDropQuota, ScreenPointPx, ScreenRectPx, WindowChromeMode, WindowState,
+};
 
 pub mod bare_metal;
 pub mod clip_ime;
@@ -25,11 +28,17 @@ pub mod event;
 pub mod headless;
 pub mod probe;
 pub mod types;
+pub mod window_ext;
 
+#[cfg(target_os = "linux")]
+mod linux_chrome;
 #[cfg(target_os = "linux")]
 mod linux_dispatch;
 #[cfg(target_os = "linux")]
 mod linux_dl;
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+mod linux_dnd_ime;
 #[cfg(target_os = "linux")]
 mod linux_wayland_events;
 #[cfg(target_os = "linux")]
@@ -45,10 +54,18 @@ mod linux_xcb_window;
 #[cfg(target_os = "uefi")]
 mod uefi_gop;
 #[cfg(target_os = "windows")]
+mod win32_chrome;
+#[cfg(target_os = "windows")]
 mod win32_clip_ime;
+#[cfg(target_os = "windows")]
+mod win32_drop_ime;
 #[cfg(target_os = "windows")]
 #[allow(dead_code)]
 mod win32_ffi;
+#[cfg(target_os = "windows")]
+mod win32_ffi_ext;
+#[cfg(target_os = "windows")]
+mod win32_screen;
 #[cfg(target_os = "windows")]
 #[allow(dead_code)]
 mod win32_window;
@@ -492,7 +509,260 @@ impl GuiPal {
             )),
         }
     }
+
+    /// 複数トップレベル `MainWindow` を同時サポートするバックエンドかを返します。
+    pub const fn supports_multi_main_windows(&self) -> bool {
+        matches!(
+            self.kind,
+            PalBackendKind::Win32
+                | PalBackendKind::Wayland
+                | PalBackendKind::Xcb
+                | PalBackendKind::Headless
+        )
+    }
+
+    /// 現在のファイルドロップ受信クォータを返します。
+    pub fn file_drop_quota(&self) -> FileDropQuota {
+        match &self.inner {
+            #[cfg(target_os = "windows")]
+            PalInner::Win32(p) => p.file_drop_quota(),
+            #[cfg(target_os = "linux")]
+            PalInner::Linux(p) => p.file_drop_quota(),
+            PalInner::Headless(p) => p.file_drop_quota(),
+            #[cfg(target_os = "uefi")]
+            PalInner::UefiGop(p) => p.file_drop_quota(),
+            PalInner::BareMetal(p) => p.file_drop_quota(),
+        }
+    }
+
+    /// ファイルドロップ受信クォータを更新します。
+    pub fn set_file_drop_quota(&mut self, quota: FileDropQuota) {
+        match &mut self.inner {
+            #[cfg(target_os = "windows")]
+            PalInner::Win32(p) => p.set_file_drop_quota(quota),
+            #[cfg(target_os = "linux")]
+            PalInner::Linux(p) => p.set_file_drop_quota(quota),
+            PalInner::Headless(p) => p.set_file_drop_quota(quota),
+            #[cfg(target_os = "uefi")]
+            PalInner::UefiGop(p) => p.set_file_drop_quota(quota),
+            PalInner::BareMetal(p) => p.set_file_drop_quota(quota),
+        }
+    }
+
+    /// ウィンドウの現在クロームモードを返します。
+    pub fn try_window_chrome_mode(&self, w: PalWindowId) -> PalResult<WindowChromeMode> {
+        pal_ref!(self, try_window_chrome_mode, w)
+    }
+    /// ウィンドウのクロームモードを切り替えます。
+    pub fn try_set_window_chrome_mode(
+        &mut self,
+        w: PalWindowId,
+        m: WindowChromeMode,
+    ) -> PalResult<()> {
+        pal_mut_opt!(self, w, (), try_set_window_chrome_mode, w, m)
+    }
+    /// ウィンドウの現在表示・全画面状態を返します。
+    pub fn try_window_state(&self, w: PalWindowId) -> PalResult<WindowState> {
+        pal_ref!(self, try_window_state, w)
+    }
+    /// ウィンドウの表示・全画面状態を変更します。
+    pub fn try_set_window_state(&mut self, w: PalWindowId, s: WindowState) -> PalResult<()> {
+        pal_mut_opt!(self, w, (), try_set_window_state, w, s)
+    }
+    /// ウィンドウがリサイズ可能かを返します。
+    pub fn try_is_window_resizable(&self, w: PalWindowId) -> PalResult<bool> {
+        pal_ref_opt!(self, w, false, try_is_window_resizable, w)
+    }
+    /// ウィンドウのユーザーリサイズ可否を動的に切り替えます。
+    pub fn try_set_window_resizable(&mut self, w: PalWindowId, r: bool) -> PalResult<()> {
+        pal_mut_opt!(self, w, (), try_set_window_resizable, w, r)
+    }
+    /// ウィンドウの最小・最大クライアントサイズ制限（物理 px）を更新します。
+    pub fn try_set_window_min_max_size(
+        &mut self,
+        w: PalWindowId,
+        min_px: Option<(u32, u32)>,
+        max_px: Option<(u32, u32)>,
+    ) -> PalResult<()> {
+        pal_mut_opt!(self, w, (), try_set_window_min_max_size, w, min_px, max_px)
+    }
+    /// ウィンドウのクライアント左上スクリーン座標（物理 px）を返します。
+    pub fn try_window_position_px(&self, w: PalWindowId) -> PalResult<ScreenPointPx> {
+        pal_ref_uefi!(self, w, ScreenPointPx::new(0, 0), try_window_position_px, w)
+    }
+    /// ウィンドウをスクリーン物理座標 `(x_px, y_px)` へ移動します。
+    pub fn try_set_window_position_px(&mut self, w: PalWindowId, x: i32, y: i32) -> PalResult<()> {
+        pal_mut_opt!(self, w, (), try_set_window_position_px, w, x, y)
+    }
+    /// ウィンドウのクライアント寸法（物理 px）を明示変更します。
+    pub fn try_set_window_size_px(&mut self, w: PalWindowId, wp: u32, hp: u32) -> PalResult<()> {
+        pal_mut_opt!(self, w, (), try_set_window_size_px, w, wp, hp)
+    }
+    /// ウィンドウの位置とクライアント寸法（物理 px）を同時変更します。
+    pub fn try_set_window_bounds_px(
+        &mut self,
+        w: PalWindowId,
+        x: i32,
+        y: i32,
+        wp: u32,
+        hp: u32,
+    ) -> PalResult<()> {
+        pal_mut_opt!(self, w, (), try_set_window_bounds_px, w, x, y, wp, hp)
+    }
+    /// ウィンドウをモニター作業領域中央へ配置します。
+    pub fn try_center_window_on_screen(&mut self, w: PalWindowId) -> PalResult<()> {
+        pal_mut_opt!(self, w, (), try_center_window_on_screen, w)
+    }
+    /// ウィンドウタイトルを動的に更新します。
+    pub fn try_set_window_title(&mut self, w: PalWindowId, title: &str) -> PalResult<()> {
+        pal_mut_opt!(self, w, (), try_set_window_title, w, title)
+    }
+    /// ウィンドウアイコンを BGRA8 画素列で設定します。
+    pub fn try_set_window_icon_bgra8(
+        &mut self,
+        w: PalWindowId,
+        iw: u32,
+        ih: u32,
+        px: &[u8],
+    ) -> PalResult<()> {
+        match &mut self.inner {
+            #[cfg(target_os = "windows")]
+            PalInner::Win32(p) => p.try_set_window_icon_bgra8(w, iw, ih, px),
+            #[cfg(target_os = "linux")]
+            PalInner::Linux(p) => p.try_set_window_icon_bgra8(w, iw, ih, px),
+            PalInner::Headless(p) => p.try_set_window_icon_bgra8(w, iw, ih, px),
+            _ => {
+                let ok = iw > 0
+                    && ih > 0
+                    && (iw as usize)
+                        .checked_mul(ih as usize)
+                        .and_then(|v| v.checked_mul(4))
+                        == Some(px.len());
+                if !ok {
+                    return Err(PalError::invalid_input(
+                        "アイコン寸法または BGRA8 長が不正です",
+                    ));
+                }
+                self.is_window_alive(w)
+                    .then_some(())
+                    .ok_or_else(stale_window_err)
+            }
+        }
+    }
+    /// ウィンドウの最前面固定（TopMost）を切り替えます。
+    pub fn try_set_window_always_on_top(&mut self, w: PalWindowId, top: bool) -> PalResult<()> {
+        pal_mut_opt!(self, w, (), try_set_window_always_on_top, w, top)
+    }
+    /// OS ネイティブのウィンドウドラッグ移動を開始します。
+    pub fn try_begin_window_drag_move(&mut self, w: PalWindowId) -> PalResult<()> {
+        pal_mut_opt!(self, w, (), try_begin_window_drag_move, w)
+    }
+    /// ウィンドウのクライアント領域をスクリーン物理座標矩形で返します。
+    pub fn try_window_client_screen_rect(&self, w: PalWindowId) -> PalResult<ScreenRectPx> {
+        pal_ref!(self, try_window_client_screen_rect, w)
+    }
+    /// スクリーン物理座標上の自プロセス最前面ウィンドウとローカル座標を返します。
+    pub fn try_topmost_window_at_screen_point(
+        &self,
+        pt: ScreenPointPx,
+        exclude: Option<PalWindowId>,
+    ) -> PalResult<Option<(PalWindowId, ScreenPointPx)>> {
+        match &self.inner {
+            #[cfg(target_os = "windows")]
+            PalInner::Win32(p) => p.try_topmost_window_at_screen_point(pt, exclude),
+            #[cfg(target_os = "linux")]
+            PalInner::Linux(p) => p.try_topmost_window_at_screen_point(pt, exclude),
+            PalInner::Headless(p) => p.try_topmost_window_at_screen_point(pt, exclude),
+            _ => Ok(None),
+        }
+    }
+    /// ヘッドレステスト向け：現在のカーソル形状記録を返します。
+    pub fn headless_cursor_icon(&self, w: PalWindowId) -> PalResult<CursorIcon> {
+        match &self.inner {
+            PalInner::Headless(p) => p.headless_cursor_icon(w),
+            _ => Err(PalError::unsupported("Headless 専用です")),
+        }
+    }
+    /// ヘッドレステスト向け：現在のウィンドウタイトル記録を返します。
+    pub fn headless_window_title(&self, w: PalWindowId) -> PalResult<&str> {
+        match &self.inner {
+            PalInner::Headless(p) => p.headless_window_title(w),
+            _ => Err(PalError::unsupported("Headless 専用です")),
+        }
+    }
+    /// ヘッドレステスト向け：ウィンドウドラッグ移動開始要求回数を返します。
+    pub fn headless_drag_move_count(&self, w: PalWindowId) -> PalResult<u32> {
+        match &self.inner {
+            PalInner::Headless(p) => p.headless_drag_move_count(w),
+            _ => Err(PalError::unsupported("Headless 専用です")),
+        }
+    }
 }
+
+const fn stale_window_err() -> PalError {
+    PalError::from_static(PalErrorKind::StaleWindowId, "無効ウィンドウ")
+}
+
+macro_rules! pal_ref {
+    ($self:ident, $m:ident, $($a:expr),*) => {
+        match &$self.inner {
+            #[cfg(target_os = "windows")]
+            PalInner::Win32(p) => p.$m($($a),*),
+            #[cfg(target_os = "linux")]
+            PalInner::Linux(p) => p.$m($($a),*),
+            PalInner::Headless(p) => p.$m($($a),*),
+            #[cfg(target_os = "uefi")]
+            PalInner::UefiGop(p) => p.$m($($a),*),
+            PalInner::BareMetal(p) => p.$m($($a),*),
+        }
+    };
+}
+macro_rules! pal_ref_uefi {
+    ($self:ident, $w:expr, $fb:expr, $m:ident, $($a:expr),*) => {
+        match &$self.inner {
+            #[cfg(target_os = "windows")]
+            PalInner::Win32(p) => p.$m($($a),*),
+            #[cfg(target_os = "linux")]
+            PalInner::Linux(p) => p.$m($($a),*),
+            PalInner::Headless(p) => p.$m($($a),*),
+            #[cfg(target_os = "uefi")]
+            PalInner::UefiGop(p) => p.is_window_alive($w).then_some($fb).ok_or_else(stale_window_err),
+            PalInner::BareMetal(p) => p.$m($($a),*),
+        }
+    };
+}
+macro_rules! pal_ref_opt {
+    ($self:ident, $w:expr, $fb:expr, $m:ident, $($a:expr),*) => {
+        match &$self.inner {
+            #[cfg(target_os = "windows")]
+            PalInner::Win32(p) => p.$m($($a),*),
+            #[cfg(target_os = "linux")]
+            PalInner::Linux(p) => p.$m($($a),*),
+            PalInner::Headless(p) => p.$m($($a),*),
+            #[cfg(target_os = "uefi")]
+            PalInner::UefiGop(p) => p.is_window_alive($w).then_some($fb).ok_or_else(stale_window_err),
+            PalInner::BareMetal(p) => p.is_window_alive($w).then_some($fb).ok_or_else(stale_window_err),
+        }
+    };
+}
+macro_rules! pal_mut_opt {
+    ($self:ident, $w:expr, $fb:expr, $m:ident, $($a:expr),*) => {
+        match &mut $self.inner {
+            #[cfg(target_os = "windows")]
+            PalInner::Win32(p) => p.$m($($a),*),
+            #[cfg(target_os = "linux")]
+            PalInner::Linux(p) => p.$m($($a),*),
+            PalInner::Headless(p) => p.$m($($a),*),
+            #[cfg(target_os = "uefi")]
+            PalInner::UefiGop(p) => p.is_window_alive($w).then_some($fb).ok_or_else(stale_window_err),
+            PalInner::BareMetal(p) => p.is_window_alive($w).then_some($fb).ok_or_else(stale_window_err),
+        }
+    };
+}
+use pal_mut_opt;
+use pal_ref;
+use pal_ref_opt;
+use pal_ref_uefi;
 
 /// ターゲット別のヘッドレス検証用診断行を出力します。
 pub fn write_diagnostic_line(line: &str) {

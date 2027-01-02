@@ -9,6 +9,7 @@ use core::ffi::c_void;
 use crate::bare_metal::validate_bgra_buffer;
 use crate::error::{PalError, PalErrorKind, PalResult};
 use crate::event::PalEvent;
+use crate::linux_chrome::{self as lchrome, LinuxWinMeta};
 use crate::linux_dl::{self, AnonShmBuffer};
 use crate::linux_wayland_events::{
     REG_LISTENER, SEAT_LISTENER, SURF_LISTENER, TL_LISTENER, WM_LISTENER, WaylandSharedState,
@@ -19,8 +20,9 @@ use crate::types::{
     CursorIcon, DPI_SCALE_100_Q8_8, DirtyRectPx, PalWindowId, RawSurfaceToken, WindowDescriptor,
     WindowKind, WindowSizePx, WindowVisibility,
 };
+use crate::window_ext::{FileDropQuota, ScreenPointPx, clamp_dropped_paths};
 
-const fn stale_err() -> PalError {
+pub(crate) const fn stale_err() -> PalError {
     PalError::from_static(
         PalErrorKind::StaleWindowId,
         "指定ウィンドウは既に破棄されているか無効です",
@@ -31,30 +33,32 @@ const fn oob(msg: &'static str) -> PalError {
     PalError::from_static(PalErrorKind::OutOfBounds, msg)
 }
 
-struct WaylandWindowSlot {
-    generation: u32,
-    alive: bool,
-    owner: Option<PalWindowId>,
-    visible: bool,
-    wl_surface: *mut c_void,
-    xdg_surface: *mut c_void,
-    xdg_toplevel: *mut c_void,
-    shm: Option<AnonShmBuffer>,
-    shm_pool: *mut c_void,
-    wl_buffer: *mut c_void,
-    shm_w: u32,
-    shm_h: u32,
-    ctx_ptr: *mut WaylandWindowCtx,
+pub(crate) struct WaylandWindowSlot {
+    pub(crate) generation: u32,
+    pub(crate) alive: bool,
+    pub(crate) owner: Option<PalWindowId>,
+    pub(crate) visible: bool,
+    pub(crate) wl_surface: *mut c_void,
+    pub(crate) xdg_surface: *mut c_void,
+    pub(crate) xdg_toplevel: *mut c_void,
+    pub(crate) shm: Option<AnonShmBuffer>,
+    pub(crate) shm_pool: *mut c_void,
+    pub(crate) wl_buffer: *mut c_void,
+    pub(crate) shm_w: u32,
+    pub(crate) shm_h: u32,
+    pub(crate) ctx_ptr: *mut WaylandWindowCtx,
+    pub(crate) meta: LinuxWinMeta,
 }
 
 /// Wayland（`libwayland-client.so.0` 動的ロード）バックエンドです。
 pub(crate) struct WaylandPal {
-    ffi: Box<WaylandFfi>,
-    display: *mut c_void,
-    registry: *mut c_void,
-    state: Box<WaylandSharedState>,
-    slots: Vec<WaylandWindowSlot>,
-    clipboard: Option<String>,
+    pub(crate) ffi: Box<WaylandFfi>,
+    pub(crate) display: *mut c_void,
+    pub(crate) registry: *mut c_void,
+    pub(crate) state: Box<WaylandSharedState>,
+    pub(crate) slots: Vec<WaylandWindowSlot>,
+    pub(crate) clipboard: Option<String>,
+    pub(crate) drop_quota: FileDropQuota,
 }
 
 impl WaylandPal {
@@ -93,6 +97,7 @@ impl WaylandPal {
             state,
             slots: Vec::new(),
             clipboard: None,
+            drop_quota: FileDropQuota::DEFAULT,
         };
         if pal.registry.is_null() {
             return Err(PalError::from_static(
@@ -216,6 +221,14 @@ impl WaylandPal {
             shm_w: 0,
             shm_h: 0,
             ctx_ptr,
+            meta: LinuxWinMeta::new(
+                desc.chrome_mode,
+                desc.resizable,
+                desc.min_size_px,
+                desc.max_size_px,
+                ScreenPointPx::new(desc.x_px.unwrap_or(0), desc.y_px.unwrap_or(0)),
+                desc.always_on_top,
+            ),
         };
         if let Some(dst) = self.slots.get_mut(slot_idx as usize) {
             *dst = slot;
@@ -415,7 +428,21 @@ impl WaylandPal {
     }
 
     pub(crate) fn try_inject_event(&mut self, event: PalEvent) -> PalResult<()> {
-        self.state.push_event(event);
+        let ev = match event {
+            PalEvent::FilesDropped {
+                window,
+                paths,
+                x_px,
+                y_px,
+            } => PalEvent::FilesDropped {
+                window,
+                paths: clamp_dropped_paths(paths, self.drop_quota),
+                x_px,
+                y_px,
+            },
+            other => other,
+        };
+        self.state.push_event(ev);
         Ok(())
     }
 
@@ -431,11 +458,20 @@ impl WaylandPal {
     pub(crate) fn try_set_cursor_icon(
         &mut self,
         window: PalWindowId,
-        _: CursorIcon,
+        icon: CursorIcon,
     ) -> PalResult<()> {
-        self.is_window_alive(window)
-            .then_some(())
-            .ok_or_else(stale_err)
+        if !self.is_window_alive(window) {
+            return Err(stale_err());
+        }
+        if icon == CursorIcon::Hidden {
+            lchrome::wl_hide_cursor(&self.ffi, self.display, self.state.pointer.get());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn slot_mut(&mut self, id: PalWindowId) -> Option<&mut WaylandWindowSlot> {
+        let s = self.slots.get_mut(usize::try_from(id.index).ok()?)?;
+        (s.alive && s.generation == id.generation && id.generation != 0).then_some(s)
     }
 
     pub(crate) fn try_set_ime_cursor_rect(
@@ -542,7 +578,7 @@ impl WaylandPal {
         ))
     }
 
-    fn slot(&self, id: PalWindowId) -> Option<&WaylandWindowSlot> {
+    pub(crate) fn slot(&self, id: PalWindowId) -> Option<&WaylandWindowSlot> {
         let slot = self.slots.get(usize::try_from(id.index).ok()?)?;
         (slot.alive && slot.generation == id.generation && id.generation != 0).then_some(slot)
     }

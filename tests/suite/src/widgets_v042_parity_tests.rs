@@ -94,8 +94,8 @@ fn pump<M: Clone + Send + Sync + 'static>(
     t0: u64,
     n: u64,
 ) -> TestResult {
-    for &e in evs {
-        let _ = s.try_inject_event(e);
+    for e in evs {
+        let _ = s.try_inject_event(e.clone());
     }
     for i in 0..n {
         s.try_tick(t0.saturating_add(i.saturating_mul(1_000)))

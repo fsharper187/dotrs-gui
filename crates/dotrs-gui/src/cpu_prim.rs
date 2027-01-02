@@ -243,11 +243,6 @@ pub fn draw_line(
         }
         return;
     }
-    if thickness_px == 1 {
-        draw_line_bresenham(fb, clip, p0, p1, color);
-        return;
-    }
-
     let pad = (thickness_px as i64) / 2 + 1;
     let bx0 = (p0.x as i64).min(p1.x as i64).saturating_sub(pad);
     let by0 = (p0.y as i64).min(p1.y as i64).saturating_sub(pad);
@@ -583,55 +578,6 @@ fn rounded_box_sdf_q8(qx: i64, qy: i64, r_q8: i64) -> i64 {
         (isqrt_u64(sq) as i64).saturating_sub(r_q8)
     } else {
         qx.max(qy).saturating_mul(128).saturating_sub(r_q8)
-    }
-}
-
-fn draw_line_bresenham(
-    fb: &mut FramebufView<'_>,
-    clip: RectPx,
-    p0: PointPx,
-    p1: PointPx,
-    color: ColorBgra8,
-) {
-    let (mut x, mut y) = (p0.x as i64, p0.y as i64);
-    let (x1, y1) = (p1.x as i64, p1.y as i64);
-    let (dx, sx) = ((x1 - x).abs(), if x < x1 { 1i64 } else { -1i64 });
-    let (dy, sy) = (-(y1 - y).abs(), if y < y1 { 1i64 } else { -1i64 });
-    let mut err = dx + dy;
-    let (cx0, cy0) = ((clip.x as i64).max(0), (clip.y as i64).max(0));
-    let (cx1, cy1) = (
-        clip.right().min(fb.width as i64),
-        clip.bottom().min(fb.height as i64),
-    );
-
-    loop {
-        if x >= cx0
-            && x < cx1
-            && y >= cy0
-            && y < cy1
-            && let Some(slot) =
-                row_span_mut(fb, y as usize, x as usize, (x as usize).saturating_add(1))
-        {
-            blend_slot(slot, color);
-        }
-        if x == x1 && y == y1 {
-            break;
-        }
-        let e2 = err.saturating_mul(2);
-        if e2 >= dy {
-            if x == x1 {
-                break;
-            }
-            err += dy;
-            x += sx;
-        }
-        if e2 <= dx {
-            if y == y1 {
-                break;
-            }
-            err += dx;
-            y += sy;
-        }
     }
 }
 

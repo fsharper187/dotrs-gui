@@ -11,6 +11,7 @@ use crate::dl_types::DlGlyphInstance;
 use crate::reactive::Signal;
 use crate::resources::FontSlotId;
 use crate::ui::context::{ControlCtx, Ui};
+use crate::ui::ime_preedit_view::{layout_tb_virtual_preedit, paint_tb_clipped_body};
 use crate::ui::layout::unscale_px_to_logical;
 use crate::ui::painter::Painter;
 use crate::ui::types::{BorderSpec, ControlResponse, IntoControlKey, Sense, SizeSpec, UiCmd};
@@ -20,7 +21,7 @@ use crate::widgets::text_edit_core::{
     move_word_right, next_char_boundary, ordered_pair, prev_char_boundary, replace_byte_range_safe,
     sanitize_single_line, word_boundaries_at,
 };
-use crate::widgets::text_rect_edit::{build_ta_glyphs, draw_ta_body};
+use crate::widgets::text_rect_edit::build_ta_glyphs;
 
 /// `TextBox::show` のフレーム応答。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -283,7 +284,8 @@ fn run_text_box<C: UiCmd>(
     }
 
     let (mut changed, mut submitted, mut text_buf) = (false, false, None);
-    if spec.enabled && ctx.has_focus() {
+    let composing = ctx.has_focus() && ctx.is_ime_composing() && !spec.read_only;
+    if spec.enabled && ctx.has_focus() && !composing {
         let mut keys = Vec::new();
         ctx.for_each_key_down(|k, m| keys.push((k, m)));
         let had_sc = ctx.has_shortcut_keydown_this_frame();
@@ -488,52 +490,61 @@ fn draw_text_box<C: UiCmd>(
     let base_x = inner.x.saturating_sub(state.scroll_x_px);
     let is_empty = spec.text.with(String::is_empty);
     let (sel_lo, sel_hi) = state.sel_range();
+    let composing = ctx.has_focus() && spec.enabled && !spec.read_only && ctx.is_ime_composing();
+    let (mut tmp_grid, mut pre_span) = (TextGridLayout::default(), None);
+    let active_grid = if composing {
+        let sp = spec.text.with(|s| {
+            layout_tb_virtual_preedit(
+                ctx,
+                &mut tmp_grid,
+                spec.font_slot,
+                s,
+                state.caret_byte,
+                sel_lo,
+                sel_hi,
+                metrics,
+            )
+        });
+        pre_span = Some(sp);
+        &tmp_grid
+    } else {
+        &state.grid
+    };
     let _ = build_ta_glyphs(
         &mut state.glyph_buf,
-        &state.grid,
+        active_grid,
         metrics,
         &[],
         fg,
         base_x,
         top_y,
     );
-
-    let caret_rect = RectPx::new(
+    let mut caret_rect = RectPx::new(
         base_x.saturating_add(caret.x_px),
         top_y.saturating_add(caret.y_px),
         caret_w.max(1) as u32,
         caret.height_px as u32,
     );
     painter.with_clip(inner, |p| {
-        if sel_lo < sel_hi {
-            let x0 = state.grid.caret_rect_for_byte_offset(sel_lo).x_px;
-            let x1 = state.grid.caret_rect_for_byte_offset(sel_hi).x_px;
-            p.fill_rect(
-                RectPx::new(
-                    base_x.saturating_add(x0),
-                    top_y,
-                    x1.saturating_sub(x0).max(2) as u32,
-                    metrics.line_height_px as u32,
-                ),
-                theme.selection_bg,
-            );
-        }
-        if is_empty && !spec.placeholder.is_empty() {
-            p.text(
-                PointPx::new(inner.x, top_y),
-                spec.placeholder,
-                theme.fg_muted,
-            );
-        }
-        draw_ta_body(
+        caret_rect = paint_tb_clipped_body(
             p,
             inner,
-            caret_rect,
+            &state.grid,
+            active_grid,
             &state.glyph_buf,
             metrics,
+            sel_lo,
+            sel_hi,
+            is_empty,
+            spec.placeholder,
             ctx.has_focus(),
-            false,
-            theme.focus_ring,
+            base_x,
+            top_y,
+            caret_rect,
+            caret_w,
+            pre_span,
+            ctx.dpi_scale_q8_8(),
+            &theme,
         );
     });
     if ctx.has_focus() {

@@ -45,6 +45,11 @@ where
     M: Clone + Send + Sync + 'static,
     C: UiCmd,
 {
+    /// 内部 `GuiPal` への可変参照を返します。
+    pub fn pal_mut(&mut self) -> &mut GuiPal {
+        &mut self.pal
+    }
+
     /// `GuiPal` とキャッシュを整合させつつ現在のクリップボード文字列を取得します。
     pub fn clipboard_text(&mut self) -> Option<String> {
         match self.pal.try_clipboard_text() {

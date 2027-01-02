@@ -237,9 +237,9 @@ impl PopupOverlayMemory {
                 x_px,
                 y_px,
                 ..
-            } = *ev
+            } = ev
             {
-                self.mouse_presses_px.push((x_px, y_px));
+                self.mouse_presses_px.push((*x_px, *y_px));
             }
         }
     }
@@ -409,13 +409,41 @@ impl<'m, C: UiCmd> Ui<'m, C> {
             })
     }
 
-    /// 今フレームで指定キーの未消費押下があるかを返します。
+    /// 今フレームで指定キーの未消費押下があるかを返します（IME 変換中の制御キーは抑止）。
     pub fn key_pressed(&self, key: KeyCode) -> bool {
+        if self.memory.ime_preedit.is_composing()
+            && matches!(
+                key,
+                KeyCode::Escape
+                    | KeyCode::Tab
+                    | KeyCode::Enter
+                    | KeyCode::Left
+                    | KeyCode::Right
+                    | KeyCode::Up
+                    | KeyCode::Down
+            )
+        {
+            return false;
+        }
         self.memory.key_pressed(key, None)
     }
 
     /// 今フレームで指定キーの未消費押下があれば消費済みにマークして `true` を返します。
     pub fn consume_key_press(&mut self, key: KeyCode) -> bool {
+        if self.memory.ime_preedit.is_composing()
+            && matches!(
+                key,
+                KeyCode::Escape
+                    | KeyCode::Tab
+                    | KeyCode::Enter
+                    | KeyCode::Left
+                    | KeyCode::Right
+                    | KeyCode::Up
+                    | KeyCode::Down
+            )
+        {
+            return false;
+        }
         if let Some((_, _, consumed)) = self
             .memory
             .frame

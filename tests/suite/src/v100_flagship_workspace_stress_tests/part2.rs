@@ -265,7 +265,7 @@ pub fn test_v100_unified_flagship_async_theme_resize_stress() -> TestResult {
             _ => {}
         }
         for e in &ev {
-            let _ = ses.try_inject_event(*e);
+            let _ = ses.try_inject_event(e.clone());
         }
         let _ = ok!(ses.try_tick((s as u64 + 1) * 16_000));
         if s == 3 {

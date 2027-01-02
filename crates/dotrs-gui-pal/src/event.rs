@@ -1,6 +1,10 @@
 //! PAL 入力・ウィンドウイベント定義（純整数・FPU ゼロ）。
 
+use alloc::string::String;
+use alloc::vec::Vec;
+
 use crate::types::PalWindowId;
+use crate::window_ext::WindowState;
 
 /// 修飾キーのビットフラグです。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -95,11 +99,51 @@ pub enum KeyCode {
     F10,
     F11,
     F12,
+    Minus,
+    Equal,
+    BracketLeft,
+    BracketRight,
+    Backslash,
+    Semicolon,
+    Quote,
+    Backquote,
+    Comma,
+    Period,
+    Slash,
+    ShiftLeft,
+    ShiftRight,
+    CtrlLeft,
+    CtrlRight,
+    AltLeft,
+    AltRight,
+    SuperLeft,
+    SuperRight,
+    Numpad0,
+    Numpad1,
+    Numpad2,
+    Numpad3,
+    Numpad4,
+    Numpad5,
+    Numpad6,
+    Numpad7,
+    Numpad8,
+    Numpad9,
+    NumpadAdd,
+    NumpadSubtract,
+    NumpadMultiply,
+    NumpadDivide,
+    NumpadDecimal,
+    NumpadEnter,
+    PrintScreen,
+    Pause,
+    CapsLock,
+    NumLock,
+    ScrollLock,
     Unknown(u16),
 }
 
 /// PAL から上位層へ配信されるイベントです。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PalEvent {
     CloseRequested {
         window: PalWindowId,
@@ -169,5 +213,21 @@ pub enum PalEvent {
         delta_x_q8: i32,
         delta_y_q8: i32,
         modifiers: KeyMod,
+    },
+    WindowStateChanged {
+        window: PalWindowId,
+        state: WindowState,
+    },
+    FilesDropped {
+        window: PalWindowId,
+        paths: Vec<String>,
+        x_px: i32,
+        y_px: i32,
+    },
+    ImePreedit {
+        window: PalWindowId,
+        text: String,
+        target_byte_range: Option<(u32, u32)>,
+        cursor_byte: u32,
     },
 }

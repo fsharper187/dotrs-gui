@@ -61,6 +61,8 @@ pub fn test_v100_capture_recorder_and_remote_reassembler_quota_audit() -> TestRe
             width_px: 16,
             height_px: 12,
             dirty_tile_count: 1,
+            window_id: dotrs_gui_pal::PalWindowId::from_parts(0, 1),
+            dropped_frames_delta: 0,
         };
         hub.on_readback_scheduled(ct);
         hub.on_captured_frame(ok!(CapturedFrame::try_from_tight_bgra8(inf, ct, p.clone())));

@@ -173,8 +173,13 @@ impl FrameCaptureHub {
 
     /// 連続録画の有効・無効を切り替えます。
     pub fn set_continuous(&self, enabled: bool) {
-        let mut guard = self.inner.lock();
-        guard.continuous_enabled = enabled;
+        {
+            let mut guard = self.inner.lock();
+            guard.continuous_enabled = enabled;
+        }
+        if enabled {
+            crate::reactive::signal::notify_reactive_dirty();
+        }
     }
 
     /// 連続録画が現在有効かを返します。
@@ -185,8 +190,16 @@ impl FrameCaptureHub {
 
     /// 次回描画される 1 フレームをワンショット静止画として取得予約します。
     pub fn request_one_shot(&self) {
-        let mut guard = self.inner.lock();
-        guard.one_shot_pending = true;
+        {
+            let mut guard = self.inner.lock();
+            guard.one_shot_pending = true;
+        }
+        crate::reactive::signal::notify_reactive_dirty();
+    }
+
+    /// 未処理キャプチャ要求または GPU 3 面リング内の未回収チケットが存在するかを返します。
+    pub fn has_pending_or_in_flight(&self, renderer: &crate::renderer::GuiRenderer) -> bool {
+        self.wants_pixel_readback() || renderer.has_in_flight_captures()
     }
 
     /// 未スケジュールのワンショット要求を取り消します。

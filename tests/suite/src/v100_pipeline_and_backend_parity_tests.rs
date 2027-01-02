@@ -187,11 +187,13 @@ pub fn test_v100_full_capture_record_udp_compositor_e2e() -> TestResult {
         let (dl, raw) = ed(&mut m1, 480, 320, 256, f)?;
         let dt = ok!(cpu.try_render(&dl, &res)).dirty_tiles;
         let inf = Fci {
+            window_id: PalWindowId::from_parts(0, 0),
             frame_seq: f as u64 + 1,
             pts_micros: (f as u64 + 1) * 16_666,
             width_px: 480,
             height_px: 320,
             dirty_tile_count: dt,
+            dropped_frames_delta: 0,
         };
         let cf = Cf::try_from_strided_bgra8(inf, cpu.stride_bytes(), ct, cpu.framebuffer_bgra8());
         hub.on_readback_scheduled(ct);

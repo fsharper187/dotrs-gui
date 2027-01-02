@@ -20,6 +20,7 @@ pub(crate) struct XcbWindowSlot {
     pub gc: u32,
     pub width_px: u32,
     pub height_px: u32,
+    pub meta: crate::linux_chrome::LinuxWinMeta,
 }
 
 const fn map_xcb_mods(state: u16) -> KeyMod {

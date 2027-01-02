@@ -80,6 +80,7 @@ impl<'a, C: UiCmd> MenuBarScope<'a, C> {
 pub struct MenuBar {
     key: RawControlKey,
     height_logical: i32,
+    size: Option<SizeSpec>,
     font_slot: FontSlotId,
     ppem_px: u16,
 }
@@ -91,6 +92,7 @@ impl MenuBar {
         Self {
             key: RawControlKey(raw, is_stable),
             height_logical: DEFAULT_BAR_HEIGHT_LOGICAL,
+            size: None,
             font_slot: FontSlotId::TIER0,
             ppem_px: 0,
         }
@@ -99,6 +101,12 @@ impl MenuBar {
     /// バーの高さ（論理 px）を設定する。
     pub const fn height(mut self, height_logical_px: i32) -> Self {
         self.height_logical = height_logical_px;
+        self
+    }
+
+    /// 要求サイズを明示指定する。
+    pub const fn size(mut self, size: SizeSpec) -> Self {
+        self.size = Some(size);
         self
     }
 
@@ -122,7 +130,14 @@ impl MenuBar {
     ) -> MenuBarResponse {
         let bar_id = resolve_control_id(ui.scope_salt, self.key);
         let avail = ui.avail_rect();
-        let raw_rect = ui.allocate_space(SizeSpec::fill_width(self.height_logical.max(1)));
+        let bar_size = self.size.unwrap_or_else(|| {
+            if ui.layout.has_precomputed_cell() {
+                SizeSpec::Fill
+            } else {
+                SizeSpec::fill_width(self.height_logical.max(1))
+            }
+        });
+        let raw_rect = ui.allocate_space(bar_size);
         let bar_h = if avail.height > 0 {
             raw_rect.height.min(avail.height)
         } else {

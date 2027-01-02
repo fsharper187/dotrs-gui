@@ -2,6 +2,7 @@
 
 use crate::color::{ColorBgra8, RectPx};
 use crate::ui::context::Ui;
+use crate::ui::insets::{Insets, apply_insets_px};
 use crate::ui::types::{BorderSpec, SizeSpec, UiCmd};
 
 /// `Panel::show` が返す配置矩形情報と子クロージャの戻り値。
@@ -21,8 +22,7 @@ pub struct Panel {
     fill_override: Option<Option<ColorBgra8>>,
     border_override: Option<Option<(u16, ColorBgra8)>>,
     corner_radius_override: Option<u16>,
-    pad_x_logical: i32,
-    pad_y_logical: i32,
+    pad_insets: Insets,
     clip_children: bool,
 }
 
@@ -40,8 +40,7 @@ impl Panel {
             fill_override: None,
             border_override: None,
             corner_radius_override: None,
-            pad_x_logical: 8,
-            pad_y_logical: 8,
+            pad_insets: Insets::all(8),
             clip_children: true,
         }
     }
@@ -84,15 +83,19 @@ impl Panel {
 
     /// 上下左右共通の内側パディング（論理 px）を設定する。
     pub const fn padding(mut self, padding_logical_px: i32) -> Self {
-        self.pad_x_logical = padding_logical_px;
-        self.pad_y_logical = padding_logical_px;
+        self.pad_insets = Insets::all(padding_logical_px);
         self
     }
 
     /// 水平・垂直それぞれの内側パディング（論理 px）を設定する。
     pub const fn padding_xy(mut self, pad_x: i32, pad_y: i32) -> Self {
-        self.pad_x_logical = pad_x;
-        self.pad_y_logical = pad_y;
+        self.pad_insets = Insets::xy(pad_x, pad_y);
+        self
+    }
+
+    /// 4 辺個別の内側パディング（`Insets` / `Padding` / タプル等）を設定する。
+    pub fn padding_insets(mut self, padding: impl Into<Insets>) -> Self {
+        self.pad_insets = padding.into();
         self
     }
 
@@ -151,18 +154,7 @@ impl Panel {
             }
         });
 
-        let pad_x_px = ui.scale_px(self.pad_x_logical.max(0)).max(0) as u32;
-        let pad_y_px = ui.scale_px(self.pad_y_logical.max(0)).max(0) as u32;
-        let inner_rect_px = RectPx::new(
-            rect_px
-                .x
-                .saturating_add(pad_x_px.min(rect_px.width / 2) as i32),
-            rect_px
-                .y
-                .saturating_add(pad_y_px.min(rect_px.height / 2) as i32),
-            rect_px.width.saturating_sub(pad_x_px.saturating_mul(2)),
-            rect_px.height.saturating_sub(pad_y_px.saturating_mul(2)),
-        );
+        let inner_rect_px = apply_insets_px(rect_px, self.pad_insets, ui.dpi_scale_q8_8());
 
         let inner = ui.scope_rect(inner_rect_px, self.clip_children, add_contents);
 

@@ -177,8 +177,9 @@ fn pal_03_events_surrogate_char_and_clipboard() -> TestResult {
             modifiers: KeyMod::NONE,
         },
     ];
-    for ev in events {
-        pal.try_inject_event(ev).map_err(|_| "イベント注入失敗")?;
+    for ev in &events {
+        pal.try_inject_event(ev.clone())
+            .map_err(|_| "イベント注入失敗")?;
     }
     for expected in events {
         let got = pal.try_poll_event().map_err(|_| "poll 失敗")?;

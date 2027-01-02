@@ -39,6 +39,7 @@ pub struct PropertyGrid<'a, Cmd: UiCmd = ()> {
     entries: EntriesSource<'a>,
     width: Option<u32>,
     height: u32,
+    size: Option<SizeSpec>,
     row_height: u32,
     min_column_width: u32,
     enabled: bool,
@@ -53,6 +54,7 @@ impl<'a, Cmd: UiCmd> PropertyGrid<'a, Cmd> {
             entries,
             width: None,
             height: 240,
+            size: None,
             row_height: 24,
             min_column_width: 64,
             enabled: true,
@@ -75,6 +77,10 @@ impl<'a, Cmd: UiCmd> PropertyGrid<'a, Cmd> {
     }
     pub const fn height(mut self, h: u32) -> Self {
         self.height = h;
+        self
+    }
+    pub const fn size(mut self, size: SizeSpec) -> Self {
+        self.size = Some(size);
         self
     }
     pub const fn row_height(mut self, h: u32) -> Self {
@@ -102,10 +108,16 @@ impl<'a, Cmd: UiCmd> PropertyGrid<'a, Cmd> {
     pub fn show(self, ui: &mut Ui<Cmd>) -> PropertyGridResponse {
         let eff = self.enabled && !self.async_action.is_some_and(AsyncAction::is_running);
         let h_log = self.height.max(24).min(i32::MAX as u32) as i32;
-        let size = match self.width {
-            Some(w) if w > 0 => SizeSpec::fixed(w.min(i32::MAX as u32) as i32, h_log),
-            _ => SizeSpec::fill_width(h_log),
-        };
+        let size = self.size.unwrap_or_else(|| {
+            if ui.layout.has_precomputed_cell() {
+                SizeSpec::Fill
+            } else {
+                match self.width {
+                    Some(w) if w > 0 => SizeSpec::fixed(w.min(i32::MAX as u32) as i32, h_log),
+                    _ => SizeSpec::fill_width(h_log),
+                }
+            }
+        });
         let sense = if eff {
             Sense::HOVER | Sense::CLICK | Sense::DRAG | Sense::SCROLL | Sense::KEY_FOCUS
         } else {

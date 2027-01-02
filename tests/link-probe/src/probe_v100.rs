@@ -50,15 +50,15 @@ fn mix(acc: u64, value: u64) -> u64 {
 }
 
 fn verify_version_constants(seed: u32) -> GuiResult<u64> {
-    if DOTRS_GUI_VERSION != "1.0.0" {
+    if DOTRS_GUI_VERSION != "1.1.0" {
         return Err(GuiError::from_static(
             GuiErrorKind::UnsupportedVersion,
-            "DOTRS_GUI_VERSION が 1.0.0 と一致しません。",
+            "DOTRS_GUI_VERSION が 1.1.0 と一致しません。",
         ));
     }
     if DOTRS_GUI_ABI_VERSION != 1
         || DOTRS_GUI_VERSION_MAJOR != 1
-        || DOTRS_GUI_VERSION_MINOR != 0
+        || DOTRS_GUI_VERSION_MINOR != 1
         || DOTRS_GUI_VERSION_PATCH != 0
     {
         return Err(GuiError::from_static(
@@ -216,11 +216,13 @@ fn probe_pipeline_roundtrip(acc_in: u64, dl: &DisplayList) -> GuiResult<u64> {
         }
     }
     let info = FrameCaptureInfo {
+        window_id: dotrs_gui_pal::PalWindowId::from_parts(0, 0),
         frame_seq: 1,
         pts_micros: 16_000,
         width_px: cpu.width_px(),
         height_px: cpu.height_px(),
         dirty_tile_count: stats.dirty_tiles,
+        dropped_frames_delta: 0,
     };
     let cap_cpu = CapturedFrame::try_from_strided_bgra8(
         info,

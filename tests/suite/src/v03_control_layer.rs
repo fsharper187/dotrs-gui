@@ -122,7 +122,7 @@ fn v03_control_mouse_interactions_cursor_and_ime() -> TestResult {
         y_px: 20,
         modifiers: KeyMod::NONE,
     };
-    let (_, (_, clk1, dbl1, _)) = draw(&mut mem, &[down, up], 100_000)?;
+    let (_, (_, clk1, dbl1, _)) = draw(&mut mem, &[down.clone(), up.clone()], 100_000)?;
     ensure(clk1 && !dbl1, "1 回目左クリック不一致")?;
 
     let (_, (_, clk2, dbl2, _)) = draw(&mut mem, &[down, up], 300_000)?;
@@ -279,16 +279,16 @@ fn v03_control_focus_tab_cycle_and_text_input() -> TestResult {
     };
 
     let _ = frame(&mut mem, &[], 1_000)?;
-    let (f1, _, _) = frame(&mut mem, &[tab], 2_000)?;
+    let (f1, _, _) = frame(&mut mem, &[tab.clone()], 2_000)?;
     ensure_eq(f1, [true, false, false], "Tab 1 回目で f1 フォーカス期待")?;
-    let (f2, _, _) = frame(&mut mem, &[tab], 3_000)?;
+    let (f2, _, _) = frame(&mut mem, &[tab.clone()], 3_000)?;
     ensure_eq(f2, [false, true, false], "Tab 2 回目で f2 フォーカス期待")?;
-    let (f3, _, _) = frame(&mut mem, &[tab], 4_000)?;
+    let (f3, _, _) = frame(&mut mem, &[tab.clone()], 4_000)?;
     ensure_eq(f3, [false, false, true], "Tab 3 回目で f3 フォーカス期待")?;
     let (f_wrap, _, _) = frame(&mut mem, &[tab], 5_000)?;
     ensure_eq(f_wrap, [true, false, false], "Tab 4 回目で f1 へ循環期待")?;
 
-    let (sr1, _, _) = frame(&mut mem, &[shift_tab], 6_000)?;
+    let (sr1, _, _) = frame(&mut mem, &[shift_tab.clone()], 6_000)?;
     ensure_eq(sr1, [false, false, true], "Shift+Tab で f3 へ逆順期待")?;
     let (sr2, _, _) = frame(&mut mem, &[shift_tab], 7_000)?;
     ensure_eq(

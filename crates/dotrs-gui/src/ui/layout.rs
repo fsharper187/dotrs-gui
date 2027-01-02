@@ -83,6 +83,10 @@ impl LayoutNode {
         n
     }
 
+    pub(crate) fn from_dock_cell(cell: RectPx, clip: RectPx) -> Self {
+        Self::from_cell(cell, clip)
+    }
+
     fn scrolled(vp: RectPx, clip: RectPx, off: PointPx) -> Self {
         let avail = RectPx::new(
             vp.x.saturating_sub(off.x),
@@ -105,6 +109,10 @@ impl LayoutNode {
             .saturating_sub(self.origin_y)
             .clamp(0, u32::MAX as i64) as u32;
         (w, h)
+    }
+
+    pub(crate) fn take_precomputed_cell_mut(&mut self) -> Option<RectPx> {
+        self.precomputed_cell.take()
     }
 
     pub(crate) fn track_rect(&mut self, rect: RectPx) {
@@ -147,6 +155,18 @@ impl LayoutStack {
 
     pub(crate) fn clip_rect(&self) -> RectPx {
         self.nodes.last().map(|n| n.clip_rect).unwrap_or_default()
+    }
+
+    pub(crate) fn has_precomputed_cell(&self) -> bool {
+        self.nodes
+            .last()
+            .is_some_and(|n| n.precomputed_cell.is_some())
+    }
+
+    pub(crate) fn take_precomputed_cell(&mut self) -> Option<RectPx> {
+        self.nodes
+            .last_mut()
+            .and_then(|n| n.precomputed_cell.take())
     }
 
     pub(crate) fn allocate_rect(&mut self, size: SizeSpec, dpi: u16) -> RectPx {

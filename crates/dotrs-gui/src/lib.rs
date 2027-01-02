@@ -5,7 +5,7 @@ extern crate alloc;
 
 pub use crate::app::{
     App, AppSession, AsyncExecutionPolicy, FrameCaptureInfo, FrameCaptureTap, LoopMode,
-    YieldNowFuture, yield_now_async,
+    MultiWindowSession, WindowOptions, YieldNowFuture, yield_now_async,
 };
 pub use crate::capture::{
     CapturePixelFormat, CaptureStats, CaptureTriggerKind, CapturedFrame, FrameCaptureConfig,
@@ -34,7 +34,8 @@ pub use crate::dl_types::{
 pub use crate::error::{GuiError, GuiErrorKind, GuiResult};
 #[cfg(feature = "gpu")]
 pub use crate::gpu::{
-    GpuBackend, GpuBackendConfig, GpuFrameStats, SwapchainLifecycle, WindowPresentOutcome,
+    ExportedGpuFrame, GPU_FRAME_EXPORT_RING_SLOTS, GpuBackend, GpuBackendConfig,
+    GpuFrameExportRing, GpuFrameStats, GpuFrameTap, SwapchainLifecycle, WindowPresentOutcome,
     WindowRenderJob,
 };
 #[cfg(feature = "gpu")]
@@ -68,11 +69,13 @@ pub use crate::renderer::{
 };
 pub use crate::resources::{FontSlotId, ImageId, ResourceStore, StreamSlotId};
 pub use crate::ui::{
-    AnchorFlags, Border, BorderSpec, ControlCtx, ControlId, ControlResponse, FontCellMetrics,
-    IntoControlKey, IntoUiAction, LayerId, MAX_MENU_DEPTH, Painter, PopupCascadeState, Sense, Size,
-    SizeSpec, StreamBindingRef, Theme, ThemeKind, TooltipDelay, Ui, UiAction, UiCmd, UiFrameOutput,
-    UiMemory, clamp_popup_rect, flip_or_clamp_popup_rect, place_dropdown_rect, place_submenu_rect,
-    place_tooltip_rect, scale_logical_to_px, try_sync_stream_bindings, unscale_px_to_logical,
+    AnchorFlags, Border, BorderSpec, ControlCtx, ControlId, ControlResponse, DockStyle,
+    FontCellMetrics, ImePreeditState, Insets, IntoControlKey, IntoUiAction, LayerId,
+    MAX_MENU_DEPTH, Margin, Padding, Painter, PopupCascadeState, Sense, SharedDragContext,
+    SharedTabDrag, Size, SizeSpec, StreamBindingRef, Theme, ThemeKind, TooltipDelay, Ui, UiAction,
+    UiCmd, UiFrameOutput, UiMemory, clamp_popup_rect, flip_or_clamp_popup_rect,
+    place_dropdown_rect, place_submenu_rect, place_tooltip_rect, scale_logical_to_px,
+    try_sync_stream_bindings, unscale_px_to_logical,
 };
 pub use crate::version::{
     DOTRS_GUI_ABI_VERSION, DOTRS_GUI_VERSION, DOTRS_GUI_VERSION_MAJOR, DOTRS_GUI_VERSION_MINOR,
@@ -80,26 +83,29 @@ pub use crate::version::{
 };
 pub use crate::widgets::{
     Button, CanvasPaintCtx, CanvasPanButtons, CanvasState, CanvasTransform, CanvasView,
-    CanvasViewResponse, CanvasWheelMode, CheckBox, ColorDragPart, ColorPicker, ColorPickerResponse,
-    ColorPickerState, ComboBox, ComboBoxResponse, ComboOption, ContextMenu, DEFAULT_COLOR_SWATCHES,
-    DataGridCellWriter, DataGridColumn, DataGridSort, DataGridState, DataGridView,
-    DataGridViewResponse, DialogButtons, DialogHost, DialogHostResponse, DialogResult, DialogState,
-    DockDropZone, DockLeafId, DockNode, DockState, DockWorkspace, DockWorkspaceResponse,
-    FlatTreeNode, FloatingWindow, FloatingWindowResponse, FloatingWindowState, GridSelectionMode,
-    GridTextAlign, GroupBox, GroupBoxResponse, HexAlphaOrder, HsvaInt, Label, LabelAlignH,
-    LabelText, ListBox, ListBoxResponse, ListOption, ListSelectionMode, MdiState, MdiWindowEntry,
-    MdiWindowMode, MdiWorkspace, MdiWorkspaceResponse, MenuBar, MenuBarResponse, MenuBarScope,
-    MenuScope, MessageBox, MessageBoxKind, MessageBoxResponse, NumericUpDown,
-    NumericUpDownResponse, Panel, PanelResponse, PopupMenu, PopupMenuResponse, ProgressBar,
-    ProgressValue, PropertyChange, PropertyEntry, PropertyGrid, PropertyGridResponse,
-    PropertyGridState, PropertyValue, RadioButton, Rgba8Straight, ScrollBar, ScrollBarAxis, Slider,
-    SortDirection, SplitAxis, SplitContainer, SplitContainerResponse, StatusBar, StatusBarScope,
-    StatusSegmentWidth, StreamScaleMode, StreamView, TabControl, TabControlResponse, TabItem,
-    TabStripSide, TextArea, TextAreaDoc, TextAreaResponse, TextBox, TextBoxResponse,
-    TextSelectionMode, TextUndoStack, ToggleLabelPlacement, ToggleSwitch, ToggleSwitchResponse,
-    ToolBar, ToolBarOrientation, ToolBarResponse, ToolBarScope, ToolWindow, ToolWindowHostMode,
-    ToolWindowResponse, ToolWindowState, Tooltip, TreeNode, TreeState, TreeView, TreeViewResponse,
-    VirtualList, VirtualListResponse, VirtualRowCtx, ZOOM_STEPS_PERCENT, ZoomScale,
+    CanvasViewResponse, CanvasWheelMode, CaptionButtonMask, CaptionButtons, CaptionButtonsResponse,
+    CheckBox, ColorDragPart, ColorPicker, ColorPickerResponse, ColorPickerState, ComboBox,
+    ComboBoxResponse, ComboOption, ContextMenu, DEFAULT_COLOR_SWATCHES, DataGridCellWriter,
+    DataGridColumn, DataGridSort, DataGridState, DataGridView, DataGridViewResponse, DialogButtons,
+    DialogHost, DialogHostResponse, DialogResult, DialogState, DockDropZone, DockLeafId, DockNode,
+    DockState, DockWorkspace, DockWorkspaceResponse, FlatTreeNode, FloatingWindow,
+    FloatingWindowResponse, FloatingWindowState, GridSelectionMode, GridTextAlign, GroupBox,
+    GroupBoxResponse, HexAlphaOrder, HsvaInt, Label, LabelAlignH, LabelText, ListBox,
+    ListBoxResponse, ListOption, ListSelectionMode, MdiState, MdiWindowEntry, MdiWindowMode,
+    MdiWorkspace, MdiWorkspaceResponse, MenuBar, MenuBarResponse, MenuBarScope, MenuScope,
+    MessageBox, MessageBoxKind, MessageBoxResponse, NumericUpDown, NumericUpDownResponse, Panel,
+    PanelResponse, PopupMenu, PopupMenuResponse, ProgressBar, ProgressValue, PropertyChange,
+    PropertyEntry, PropertyGrid, PropertyGridResponse, PropertyGridState, PropertyValue,
+    RadioButton, Rgba8Straight, ScrollBar, ScrollBarAxis, Slider, SortDirection, SplitAxis,
+    SplitContainer, SplitContainerResponse, StatusBar, StatusBarScope, StatusSegmentWidth,
+    StreamScaleMode, StreamView, TabControl, TabControlResponse, TabExternalDropEvent, TabItem,
+    TabStripSide, TabTearOffEvent, TextArea, TextAreaDoc, TextAreaResponse, TextBox,
+    TextBoxResponse, TextSelectionMode, TextUndoStack, TitleBar, TitleBarResponse,
+    ToggleLabelPlacement, ToggleSwitch, ToggleSwitchResponse, ToolBar, ToolBarOrientation,
+    ToolBarResponse, ToolBarScope, ToolWindow, ToolWindowHostMode, ToolWindowResponse,
+    ToolWindowState, Tooltip, TreeNode, TreeState, TreeView, TreeViewResponse, VirtualList,
+    VirtualListResponse, VirtualRowCtx, WindowFrame, WindowFrameResponse, WindowFrameStyle,
+    ZOOM_STEPS_PERCENT, ZoomScale,
 };
 
 pub mod app;

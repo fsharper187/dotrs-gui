@@ -46,6 +46,17 @@ impl GuiRenderer {
         }
     }
 
+    /// `GpuFrameTap` を設定します（CPU 稼働時は保持のみ・非ブロッキング GPU 輸出用）。
+    #[cfg(feature = "gpu")]
+    pub fn set_gpu_frame_tap(&mut self, tap: Option<Box<dyn crate::gpu::GpuFrameTap>>) {
+        self.gpu_frame_tap = tap;
+        if self.gpu_frame_tap.is_none()
+            && let Some(gpu) = self.gpu.as_ref()
+        {
+            self.export_ring.destroy_all(gpu.device());
+        }
+    }
+
     /// 完了済みの非同期 Readback フレームをノンブロッキング（`timeout = 0`）で回収します。
     pub fn try_poll_pending_captures(&mut self, tap: &mut dyn FrameCaptureTap) -> GuiResult<usize> {
         #[cfg(feature = "gpu")]
@@ -118,31 +129,41 @@ where
     }
 }
 
-/// `FrameCaptureTap` が装着されている場合の描画・非同期 Readback 投入・完了回収フローです。
+/// `FrameCaptureTap` / `GpuFrameTap` 装着時の描画・非同期 Readback 投入・完了回収フローです。
 pub(crate) fn render_and_present_with_tap(
     st: &mut FrameRenderState<'_>,
     display_list: &DisplayList,
     #[cfg_attr(not(feature = "gpu"), allow(unused_variables))] clear_color: ColorBgra8,
     now_micros: u64,
 ) -> GuiResult<()> {
-    let Some(tap_box) = st.capture_tap.as_mut() else {
+    #[cfg(feature = "gpu")]
+    let has_gpu_tap = st.renderer.gpu_frame_tap.is_some();
+    #[cfg(not(feature = "gpu"))]
+    let has_gpu_tap = false;
+    if st.capture_tap.is_none() && !has_gpu_tap {
         return Ok(());
-    };
-    if st.renderer.attached_hub.is_none() {
-        st.renderer.attached_hub = tap_box.capture_hub_clone();
     }
-    let _ = st.renderer.try_poll_pending_captures(tap_box.as_mut())?;
-    let trigger = tap_box.pending_capture_trigger();
+    let trigger = if let Some(tap_box) = st.capture_tap.as_mut() {
+        if st.renderer.attached_hub.is_none() {
+            st.renderer.attached_hub = tap_box.capture_hub_clone();
+        }
+        let _ = st.renderer.try_poll_pending_captures(tap_box.as_mut())?;
+        tap_box.pending_capture_trigger()
+    } else {
+        None
+    };
     let is_headless = st.pal.backend_kind() == PalBackendKind::Headless;
 
     *st.rendered_frame_count = st.rendered_frame_count.saturating_add(1);
     let pts = st.pts_tracker.next_pts_micros(now_micros);
     let mut info = FrameCaptureInfo {
+        window_id: st.main_window,
         frame_seq: *st.rendered_frame_count,
         pts_micros: pts,
         width_px: st.width_px,
         height_px: st.height_px,
         dirty_tile_count: 0,
+        dropped_frames_delta: 0,
     };
 
     #[cfg_attr(not(feature = "gpu"), allow(unused_mut))]
@@ -154,7 +175,7 @@ pub(crate) fn render_and_present_with_tap(
         if let Some(reason) = st.renderer.injected_runtime_fault(cur_frame) {
             st.renderer.trip_fallback(reason);
             did_fallback = true;
-        } else if trigger.is_none() && (is_headless || st.always_readback) {
+        } else if trigger.is_none() && !has_gpu_tap && (is_headless || st.always_readback) {
             let report = st.renderer.try_render_window_and_readback_bgra8(
                 st.pal,
                 st.main_window,
@@ -187,14 +208,24 @@ pub(crate) fn render_and_present_with_tap(
             } else {
                 None
             };
-            tap_box.on_frame_presented(&info, cpu_slice);
+            if let Some(tap_box) = st.capture_tap.as_mut() {
+                tap_box.on_frame_presented(&info, cpu_slice);
+            }
             return Ok(());
         } else {
             let _ = st.pal.try_window_size(st.main_window)?;
             st.last_readback_bgra8.clear();
             if let Some(gpu) = st.renderer.gpu.as_mut() {
+                let export_arg: Option<(
+                    &mut crate::gpu::GpuFrameExportRing,
+                    &mut dyn crate::gpu::GpuFrameTap,
+                )> = match st.renderer.gpu_frame_tap.as_mut() {
+                    Some(t) => Some((&mut st.renderer.export_ring, t.as_mut())),
+                    None => None,
+                };
                 let attempt = gpu.try_render_window_async_capture(
                     &mut st.renderer.readback_ring,
+                    export_arg,
                     st.renderer.force_offscreen_capture_fallback,
                     st.pal,
                     st.main_window,
@@ -207,18 +238,20 @@ pub(crate) fn render_and_present_with_tap(
                 match attempt {
                     Ok((stats, eff_info, scheduled)) => {
                         st.renderer.frame_index = st.renderer.frame_index.saturating_add(1);
-                        if let Some(kind) = trigger {
-                            if scheduled {
-                                tap_box.on_readback_scheduled(kind);
-                            } else if !matches!(
-                                stats.outcome,
-                                crate::gpu::WindowPresentOutcome::SkippedMinimized
-                                    | crate::gpu::WindowPresentOutcome::SkippedOutOfDate
-                            ) {
-                                tap_box.on_gpu_busy_drop();
+                        if let Some(tap_box) = st.capture_tap.as_mut() {
+                            if let Some(kind) = trigger {
+                                if scheduled {
+                                    tap_box.on_readback_scheduled(kind);
+                                } else if !matches!(
+                                    stats.outcome,
+                                    crate::gpu::WindowPresentOutcome::SkippedMinimized
+                                        | crate::gpu::WindowPresentOutcome::SkippedOutOfDate
+                                ) {
+                                    tap_box.on_gpu_busy_drop();
+                                }
                             }
+                            tap_box.on_frame_presented(&eff_info, None);
                         }
-                        tap_box.on_frame_presented(&eff_info, None);
                         return Ok(());
                     }
                     Err(err) => {
@@ -265,14 +298,16 @@ pub(crate) fn render_and_present_with_tap(
         st.last_readback_bgra8.extend_from_slice(fb);
     }
     st.renderer.frame_index = st.renderer.frame_index.saturating_add(1);
-    tap_box.on_frame_presented(&info, Some(fb));
-    if let Some(kind) = trigger
-        && w > 0
-        && h > 0
-    {
-        let captured = CapturedFrame::try_from_strided_bgra8(info, stride, kind, fb)?;
-        tap_box.on_readback_scheduled(kind);
-        tap_box.on_captured_frame(captured);
+    if let Some(tap_box) = st.capture_tap.as_mut() {
+        tap_box.on_frame_presented(&info, Some(fb));
+        if let Some(kind) = trigger
+            && w > 0
+            && h > 0
+        {
+            let captured = CapturedFrame::try_from_strided_bgra8(info, stride, kind, fb)?;
+            tap_box.on_readback_scheduled(kind);
+            tap_box.on_captured_frame(captured);
+        }
     }
     Ok(())
 }

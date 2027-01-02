@@ -245,6 +245,7 @@ pub struct CanvasView<'a, Cmd: UiCmd = ()> {
     state: &'a Signal<CanvasState>,
     width: u32,
     height: u32,
+    size: Option<SizeSpec>,
     background: Option<ColorBgra8>,
     show_border: bool,
     wheel_mode: CanvasWheelMode,
@@ -273,6 +274,7 @@ impl<'a, Cmd: UiCmd> CanvasView<'a, Cmd> {
             state,
             width: DEFAULT_WIDTH_LOGICAL,
             height: DEFAULT_HEIGHT_LOGICAL,
+            size: None,
             background: None,
             show_border: true,
             wheel_mode: CanvasWheelMode::ZoomAtCursor,
@@ -289,6 +291,11 @@ impl<'a, Cmd: UiCmd> CanvasView<'a, Cmd> {
     cv_set!(width(width_logical: u32) => width);
     cv_set!(height(height_logical: u32) => height);
     cv_set!(show_border(show: bool) => show_border);
+
+    pub const fn size(mut self, size: SizeSpec) -> Self {
+        self.size = Some(size);
+        self
+    }
     cv_set!(wheel_mode(mode: CanvasWheelMode) => wheel_mode);
     cv_set!(pan_buttons(buttons: CanvasPanButtons) => pan_buttons);
     cv_set!(min_zoom(min_zoom: ZoomScale) => min_zoom);
@@ -322,10 +329,17 @@ impl<'a, Cmd: UiCmd> CanvasView<'a, Cmd> {
         paint_fn: impl FnOnce(&mut CanvasPaintCtx<'_, '_>),
     ) -> CanvasViewResponse {
         let eff_en = self.enabled && self.async_action.is_none_or(|a| !a.is_running());
-        let rect = ui.allocate_space(SizeSpec::fixed(
-            self.width.min(i32::MAX as u32) as i32,
-            self.height.min(i32::MAX as u32) as i32,
-        ));
+        let sz = self.size.unwrap_or_else(|| {
+            if ui.layout.has_precomputed_cell() {
+                SizeSpec::Fill
+            } else {
+                SizeSpec::fixed(
+                    self.width.min(i32::MAX as u32) as i32,
+                    self.height.min(i32::MAX as u32) as i32,
+                )
+            }
+        });
+        let rect = ui.allocate_space(sz);
         let inner = if self.show_border && rect.width > 2 && rect.height > 2 {
             rpx(rect.x + 1, rect.y + 1, rect.width - 2, rect.height - 2)
         } else if self.show_border {

@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use core::future::Future;
 
 use dotrs_gui_pal::{
-    GuiPal, PalBackendKind, PalEvent, PalWindowId, WindowDescriptor, WindowVisibility,
+    GuiPal, PalBackendKind, PalEvent, PalWindowId, ScreenPointPx, WindowVisibility,
 };
 
 use crate::app::clip_ime_sync;
@@ -15,7 +15,11 @@ use crate::app::frame_tap::{
     AppConfig, AsyncExecutionPolicy, FrameCaptureTap, FrameRenderState, LoopMode,
     SessionFrameState, StreamSlotEntry, render_and_present_frame, sync_streams,
 };
+use crate::app::multi_window_ext::apply_single_window_frame_controls;
 use crate::app::tool_window_host::ToolWindowHost;
+use crate::app::window_options::{
+    BackgroundDragTracker, CloseRequestHandler, WindowRuntimeMeta, apply_initial_window_options,
+};
 use crate::error::GuiResult;
 use crate::reactive::{
     BindableAction, ReactiveWakeListener, WakeRegistrationId, reactive_dirty_epoch,
@@ -25,7 +29,7 @@ use crate::renderer::{GuiRenderer, GuiRendererConfig};
 use crate::resources::ResourceStore;
 use crate::ui::{Theme, Ui, UiCmd, UiMemory};
 
-struct ActionBinding<M> {
+pub(crate) struct ActionBinding<M> {
     last_seen: u64,
     try_spawn: Box<dyn FnMut(&M, &mut u64) -> Option<BoxedAppFuture> + Send + Sync + 'static>,
 }
@@ -40,11 +44,12 @@ where
     M: Clone + Send + Sync + 'static,
     C: UiCmd,
 {
-    config: AppConfig,
+    pub(crate) config: AppConfig,
     model: M,
     bindings: Vec<ActionBinding<M>>,
     cmd_handlers: Vec<CmdHandler<M, C>>,
     startup_tasks: Vec<StartupTask<M>>,
+    pub(crate) on_close_requested: Option<CloseRequestHandler<M>>,
 }
 
 impl<M, C> App<M, C>
@@ -52,7 +57,7 @@ where
     M: Clone + Send + Sync + 'static,
     C: UiCmd,
 {
-    /// 既定構成（`EventDriven`・`Auto` 実行ポリシー・ダークテーマ）で `App` を生成します。
+    /// 既定構成（`EventDriven`・`Auto` 実行ポリシー・ダークテーマ・`Frameless`）で `App` を生成します。
     pub fn new(title: &str, width_px: u32, height_px: u32, model: M) -> Self {
         Self {
             config: AppConfig::new(title, width_px, height_px),
@@ -60,7 +65,28 @@ where
             bindings: Vec::new(),
             cmd_handlers: Vec::new(),
             startup_tasks: Vec::new(),
+            on_close_requested: None,
         }
+    }
+
+    pub(crate) fn into_parts(
+        self,
+    ) -> (
+        AppConfig,
+        M,
+        Vec<ActionBinding<M>>,
+        Vec<CmdHandler<M, C>>,
+        Vec<StartupTask<M>>,
+        Option<CloseRequestHandler<M>>,
+    ) {
+        (
+            self.config,
+            self.model,
+            self.bindings,
+            self.cmd_handlers,
+            self.startup_tasks,
+            self.on_close_requested,
+        )
     }
 
     /// フレーム駆動モードを設定します。
@@ -172,7 +198,7 @@ where
 
     /// 任意の `GuiPal` と表示状態を受け取って `AppSession` を構築します。
     pub fn try_into_session_with_pal<V>(
-        self,
+        #[cfg_attr(not(feature = "gpu"), allow(unused_mut))] mut self,
         mut pal: GuiPal,
         visibility: WindowVisibility,
         view: V,
@@ -180,25 +206,34 @@ where
     where
         V: FnMut(&M, &mut Ui<C>) + 'static,
     {
-        let desc = WindowDescriptor::new(
-            self.config.title.as_str(),
-            self.config.width_px,
-            self.config.height_px,
-        )
-        .with_visibility(visibility);
+        let desc = self
+            .config
+            .window_options
+            .to_pal_descriptor(visibility, dotrs_gui_pal::DPI_SCALE_100_Q8_8);
         let main_window = pal.try_create_window(&desc)?;
         let win_size = pal.try_window_size(main_window)?;
+        let win_meta = apply_initial_window_options(
+            &mut pal,
+            main_window,
+            &self.config.window_options,
+            win_size.dpi_scale_q8_8,
+        );
         let renderer_cfg = GuiRendererConfig {
             force_cpu: self.config.prefer_cpu_renderer,
             ..GuiRendererConfig::new()
         };
-        let renderer = match GuiRenderer::try_create(renderer_cfg) {
+        #[cfg_attr(not(feature = "gpu"), allow(unused_mut))]
+        let mut renderer = match GuiRenderer::try_create(renderer_cfg) {
             Ok(r) => r,
             Err(err) => {
                 let _ = pal.try_destroy_window(main_window);
                 return Err(err);
             }
         };
+        #[cfg(feature = "gpu")]
+        if let Some(gpu_tap) = self.config.gpu_frame_tap.take() {
+            renderer.set_gpu_frame_tap(Some(gpu_tap));
+        }
         let wake_flag = Arc::new(RuntimeWakeFlag::new());
         let wake_listener: Arc<dyn ReactiveWakeListener> = Arc::clone(&wake_flag) as Arc<_>;
         let wake_reg_id = register_wake_listener(wake_listener);
@@ -213,18 +248,23 @@ where
             win_size.height_px,
             win_size.dpi_scale_q8_8,
         );
+        let mut memory = UiMemory::new();
+        memory.tab_navigation_enabled = self.config.window_options.tab_navigation;
         let tool_windows = ToolWindowHost::new(pal.backend_kind(), visibility);
         let mut session = AppSession {
             model: self.model,
             view: Box::new(view),
             bindings: self.bindings,
             cmd_handlers: self.cmd_handlers,
+            on_close_requested: self.on_close_requested,
             pal,
             main_window,
+            win_meta,
+            bg_drag: BackgroundDragTracker::default(),
             renderer,
             resources: ResourceStore::new(),
             stream_entries: Vec::new(),
-            memory: UiMemory::new(),
+            memory,
             executor,
             wake_flag,
             wake_reg_id,
@@ -250,8 +290,11 @@ where
     pub(crate) view: ViewFn<M, C>,
     bindings: Vec<ActionBinding<M>>,
     cmd_handlers: Vec<CmdHandler<M, C>>,
+    on_close_requested: Option<CloseRequestHandler<M>>,
     pub(crate) pal: GuiPal,
     pub(crate) main_window: PalWindowId,
+    pub(crate) win_meta: WindowRuntimeMeta,
+    bg_drag: BackgroundDragTracker,
     pub(crate) renderer: GuiRenderer,
     pub(crate) resources: ResourceStore,
     stream_entries: Vec<StreamSlotEntry>,
@@ -292,12 +335,29 @@ where
         let (closed, resized, new_dpi, child_dirty) =
             self.drain_events_with_tool_windows(&mut events)?;
         if closed {
-            self.state.should_close = true;
+            if let Some(h) = self.on_close_requested.as_ref() {
+                h(&self.model);
+            } else {
+                self.state.should_close = true;
+            }
         }
         let mut window_dirty = false;
+        for ev in &events {
+            match ev {
+                PalEvent::Moved { x_px, y_px, .. } => {
+                    self.win_meta.position_px = ScreenPointPx::new(*x_px, *y_px);
+                }
+                PalEvent::WindowStateChanged { state, .. } => {
+                    self.win_meta.window_state = *state;
+                    window_dirty = true;
+                }
+                _ => {}
+            }
+        }
         if let Some((w, h)) = resized {
             self.state.width_px = w;
             self.state.height_px = h;
+            self.win_meta.size_px = (w, h);
             self.renderer.try_resize_window(self.main_window, w, h)?;
             window_dirty = true;
         }
@@ -313,7 +373,7 @@ where
         let woke = self.wake_flag.take_dirty();
         let current_epoch = reactive_dirty_epoch();
         if !self.state.should_render(
-            !events.is_empty() || child_dirty,
+            !events.is_empty() || child_dirty || self.renderer.has_in_flight_captures(),
             window_dirty,
             woke,
             current_epoch,
@@ -324,7 +384,27 @@ where
 
         let epoch_before_view = reactive_dirty_epoch();
         clip_ime_sync::pull_clipboard_from_pal(&mut self.pal, &mut self.memory);
+        self.memory
+            .win_bridge
+            .begin_frame(self.win_meta, Default::default());
         let output = self.run_frame_with_tool_windows(events.as_slice(), now_micros)?;
+        let (close_now, ctrl_dirty, ctrl_resized) = apply_single_window_frame_controls(
+            &mut self.pal,
+            self.main_window,
+            &mut self.win_meta,
+            &mut self.bg_drag,
+            &mut self.memory,
+            &mut self.renderer,
+            self.on_close_requested.as_ref(),
+            &self.model,
+            &events,
+            self.state.dpi_scale_q8_8,
+        );
+        self.state.should_close |= close_now;
+        if let Some((nw, nh)) = ctrl_resized {
+            self.state.width_px = nw;
+            self.state.height_px = nh;
+        }
         clip_ime_sync::sync_after_view(
             &mut self.pal,
             self.main_window,
@@ -333,7 +413,7 @@ where
             output.requested_cursor,
             output.ime_spot_px,
         );
-        self.state.needs_repaint_next_frame = output.needs_repaint;
+        self.state.needs_repaint_next_frame = ctrl_dirty || output.needs_repaint;
         self.state.last_rendered_epoch = epoch_before_view;
 
         for cmd in output.emitted_cmds {
@@ -510,7 +590,8 @@ where
         let has_immediate = session.state.needs_repaint_next_frame
             || session.wake_flag.is_dirty()
             || reactive_dirty_epoch() != session.state.last_rendered_epoch
-            || session.executor.has_pending_wake_tasks();
+            || session.executor.has_pending_wake_tasks()
+            || session.renderer.has_in_flight_captures();
         if let Some(wait_us) = session
             .state
             .wait_timeout_micros(has_immediate, session.executor.active_worker_count())

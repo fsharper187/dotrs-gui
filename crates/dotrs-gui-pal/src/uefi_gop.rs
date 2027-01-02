@@ -13,6 +13,9 @@ use crate::types::{
     CursorIcon, DPI_SCALE_100_Q8_8, DirtyRectPx, PalWindowId, RawSurfaceToken, WindowDescriptor,
     WindowKind, WindowSizePx,
 };
+use crate::window_ext::{
+    FileDropQuota, ScreenRectPx, WindowChromeMode, WindowState, clamp_dropped_paths,
+};
 
 const EFI_SUCCESS: usize = 0;
 
@@ -260,6 +263,7 @@ pub(crate) struct UefiGopPal {
     snapshot: UefiGopSnapshot,
     slots: Vec<UefiWindowSlot>,
     events: VecDeque<PalEvent>,
+    drop_quota: FileDropQuota,
 }
 
 impl UefiGopPal {
@@ -269,6 +273,7 @@ impl UefiGopPal {
             snapshot,
             slots: Vec::new(),
             events: VecDeque::new(),
+            drop_quota: FileDropQuota::DEFAULT,
         })
     }
 
@@ -517,8 +522,49 @@ impl UefiGopPal {
     }
 
     pub(crate) fn try_inject_event(&mut self, event: PalEvent) -> PalResult<()> {
-        self.events.push_back(event);
+        let ev = match event {
+            PalEvent::FilesDropped {
+                window,
+                paths,
+                x_px,
+                y_px,
+            } => PalEvent::FilesDropped {
+                window,
+                paths: clamp_dropped_paths(paths, self.drop_quota),
+                x_px,
+                y_px,
+            },
+            other => other,
+        };
+        self.events.push_back(ev);
         Ok(())
+    }
+
+    pub(crate) const fn file_drop_quota(&self) -> FileDropQuota {
+        self.drop_quota
+    }
+    pub(crate) fn set_file_drop_quota(&mut self, q: FileDropQuota) {
+        self.drop_quota = q;
+    }
+    pub(crate) fn try_window_client_screen_rect(&self, w: PalWindowId) -> PalResult<ScreenRectPx> {
+        self.is_window_alive(w)
+            .then_some(ScreenRectPx::new(
+                0,
+                0,
+                self.snapshot.width_px,
+                self.snapshot.height_px,
+            ))
+            .ok_or_else(|| PalError::from_static(PalErrorKind::StaleWindowId, "無効ウィンドウ"))
+    }
+    pub(crate) fn try_window_chrome_mode(&self, w: PalWindowId) -> PalResult<WindowChromeMode> {
+        self.is_window_alive(w)
+            .then_some(WindowChromeMode::Frameless)
+            .ok_or_else(|| PalError::from_static(PalErrorKind::StaleWindowId, "無効ウィンドウ"))
+    }
+    pub(crate) fn try_window_state(&self, w: PalWindowId) -> PalResult<WindowState> {
+        self.is_window_alive(w)
+            .then_some(WindowState::Fullscreen)
+            .ok_or_else(|| PalError::from_static(PalErrorKind::StaleWindowId, "無効ウィンドウ"))
     }
 
     pub(crate) fn try_clipboard_text(&mut self) -> PalResult<Option<String>> {

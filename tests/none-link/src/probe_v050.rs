@@ -237,11 +237,13 @@ pub fn retain_v050_symbols_no_fpu() -> u64 {
     acc = acc.wrapping_add(black_box(hub.stats().presented_frames));
 
     let info = FrameCaptureInfo {
+        window_id: dotrs_gui_pal::PalWindowId::from_parts(0, 0),
         frame_seq: 1,
         pts_micros: 1_000,
         width_px: 4,
         height_px: 2,
         dirty_tile_count: 1,
+        dropped_frames_delta: 0,
     };
     let buf = vec![0x80u8; 64];
     if let Ok(cf) =

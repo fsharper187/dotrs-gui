@@ -108,6 +108,10 @@ pub struct GuiRenderer {
     #[cfg(feature = "gpu")]
     pub(crate) readback_ring: crate::gpu::GpuReadbackRing,
     #[cfg(feature = "gpu")]
+    pub(crate) export_ring: crate::gpu::GpuFrameExportRing,
+    #[cfg(feature = "gpu")]
+    pub(crate) gpu_frame_tap: Option<alloc::boxed::Box<dyn crate::gpu::GpuFrameTap>>,
+    #[cfg(feature = "gpu")]
     pub(crate) force_offscreen_capture_fallback: bool,
     pub(crate) attached_hub: Option<crate::capture::FrameCaptureHub>,
     pub(crate) cpu_slots: Vec<(PalWindowId, CpuBackend)>,
@@ -162,6 +166,8 @@ impl GuiRenderer {
                     fault_injection: config.fault_injection,
                     gpu: Some(gpu),
                     readback_ring: crate::gpu::GpuReadbackRing::new(),
+                    export_ring: crate::gpu::GpuFrameExportRing::new(),
+                    gpu_frame_tap: None,
                     force_offscreen_capture_fallback: false,
                     attached_hub: None,
                     cpu_slots: Vec::new(),
@@ -300,6 +306,10 @@ impl GuiRenderer {
             #[cfg(feature = "gpu")]
             readback_ring: crate::gpu::GpuReadbackRing::new(),
             #[cfg(feature = "gpu")]
+            export_ring: crate::gpu::GpuFrameExportRing::new(),
+            #[cfg(feature = "gpu")]
+            gpu_frame_tap: None,
+            #[cfg(feature = "gpu")]
             force_offscreen_capture_fallback: false,
             attached_hub: None,
             cpu_slots: Vec::new(),
@@ -398,6 +408,7 @@ impl GuiRenderer {
     #[cfg(feature = "gpu")]
     pub(crate) fn trip_fallback(&mut self, reason: FallbackReason) {
         if let Some(gpu) = self.gpu.take() {
+            self.export_ring.destroy_all(gpu.device());
             self.readback_ring.destroy_resources(gpu.device());
         }
         self.active_backend = ActiveBackendKind::Cpu;
@@ -471,6 +482,7 @@ impl GuiRenderer {
 impl Drop for GuiRenderer {
     fn drop(&mut self) {
         if let Some(gpu) = self.gpu.take() {
+            self.export_ring.destroy_all(gpu.device());
             self.readback_ring.destroy_resources(gpu.device());
         }
     }

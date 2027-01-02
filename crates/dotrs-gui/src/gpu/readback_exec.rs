@@ -18,6 +18,7 @@ use crate::resources::ResourceStore;
 
 use super::backend::{GpuBackend, GpuFrameStats, INITIAL_RECORD_BUF_BYTES, RecordStorage};
 use super::batcher::{BatchCursor, BatchSegmentResult, Pass2PsoKind};
+use super::frame_export::{GpuFrameExportRing, GpuFrameTap, ReservedExportSlot};
 use super::readback_ring::{GpuReadbackRing, TargetRefs, aligned_stride_bytes, dim_err, gpu_err};
 use super::shader_abi::{GpuPushConstants, bgra8_to_clear_rgba_f32, f32_from_u32, window_id_eq};
 use super::swapchain_target::{WindowPresentOutcome, WindowSwapchainTarget};
@@ -35,6 +36,7 @@ impl GpuBackend {
     pub(crate) fn try_render_window_async_capture(
         &mut self,
         ring: &mut GpuReadbackRing,
+        export: Option<(&mut GpuFrameExportRing, &mut dyn GpuFrameTap)>,
         force_os: bool,
         pal: &GuiPal,
         wid: PalWindowId,
@@ -55,6 +57,7 @@ impl GpuBackend {
         let (_, mut tgt) = self.windows.swap_remove(idx);
         let r = self.render_target_async(
             ring,
+            export,
             force_os,
             &mut tgt,
             sz.width_px,
@@ -89,8 +92,17 @@ impl GpuBackend {
             return Err(dim_err("外部ターゲット寸法は 1 以上が必要です。"));
         }
         let tr = TargetRefs::new(w, h, fmt, ct, cv, dt, dv);
-        let (_, tk) =
-            self.exec_async(&tr, dl, res, clear, None, None, Some(final_layout), false)?;
+        let (_, tk) = self.exec_async(
+            &tr,
+            dl,
+            res,
+            clear,
+            None,
+            None,
+            None,
+            Some(final_layout),
+            false,
+        )?;
         tk.ok_or(gpu_err("外部ターゲット描画チケット取得失敗。"))
     }
 
@@ -130,6 +142,7 @@ impl GpuBackend {
     fn render_target_async(
         &mut self,
         ring: &mut GpuReadbackRing,
+        export: Option<(&mut GpuFrameExportRing, &mut dyn GpuFrameTap)>,
         force_os: bool,
         tgt: &mut WindowSwapchainTarget,
         win_w: u32,
@@ -140,11 +153,12 @@ impl GpuBackend {
         info: &mut FrameCaptureInfo,
         trigger: Option<CaptureTriggerKind>,
     ) -> GuiResult<(GpuFrameStats, bool)> {
-        let Some(kind) = trigger else {
+        if trigger.is_none() && export.is_none() {
             let st = self.render_with_target(tgt, win_w, win_h, dl, res, clear, None)?;
             return Ok((st, false));
-        };
-        if !ring.has_free_slot() {
+        }
+        let do_readback = trigger.is_some() && ring.has_free_slot();
+        if !do_readback && export.is_none() {
             let st = self.render_with_target(tgt, win_w, win_h, dl, res, clear, None)?;
             return Ok((st, false));
         }
@@ -195,11 +209,24 @@ impl GpuBackend {
         } else {
             ring.ensure_offscreen(&self.device, dl_w, dl_h)?
         };
-        let stride = aligned_stride_bytes(cap_tr.w).ok_or(dim_err("ストライド不正。"))?;
-        let req = (stride as u64)
-            .checked_mul(cap_tr.h as u64)
-            .ok_or(dim_err("サイズ溢れ。"))?;
-        let buf = ring.prepare_slot(&self.device, req)?;
+        let (copy_arg, stride) = if do_readback {
+            let s = aligned_stride_bytes(cap_tr.w).ok_or(dim_err("ストライド不正。"))?;
+            let req = (s as u64)
+                .checked_mul(cap_tr.h as u64)
+                .ok_or(dim_err("サイズ溢れ。"))?;
+            (Some((ring.prepare_slot(&self.device, req)?, s)), s)
+        } else {
+            (None, 0)
+        };
+        let (mut export_ring_opt, export_tap_opt) = match export {
+            Some((er, tap)) => (Some(er), Some(tap)),
+            None => (None, None),
+        };
+        let reserved_export = if let Some(er) = export_ring_opt.as_deref_mut() {
+            er.try_reserve_slot(&self.device, cap_tr.w, cap_tr.h, cap_tr.fmt)?
+        } else {
+            None
+        };
         let pres = if use_direct { Some(&frame) } else { None };
         let (mut st, tk_opt) = self.exec_async(
             &cap_tr,
@@ -207,7 +234,8 @@ impl GpuBackend {
             res,
             clear,
             pres,
-            Some((buf, stride)),
+            copy_arg,
+            reserved_export,
             None,
             direct_ok,
         )?;
@@ -218,8 +246,16 @@ impl GpuBackend {
         let Some(tk) = tk_opt else {
             return Ok((st, false));
         };
-        ring.commit(tk, info, &cap_tr, stride, kind);
-        Ok((st, true))
+        if let (Some(er), Some(tap), Some(reserved)) =
+            (export_ring_opt, export_tap_opt, reserved_export)
+        {
+            er.finish_and_notify(&self.device, reserved, tk, *info, tap);
+        }
+        if do_readback && let Some(kind) = trigger {
+            ring.commit(tk, info, &cap_tr, stride, kind);
+            return Ok((st, true));
+        }
+        Ok((st, false))
     }
 
     pub(crate) fn try_submit_clear_present(
@@ -251,6 +287,7 @@ impl GpuBackend {
         clear: ColorBgra8,
         present: Option<&SwapchainFrame>,
         copy: Option<(BufferId, u32)>,
+        export_slot: Option<ReservedExportSlot>,
         final_layout: Option<TextureLayout>,
         swp_copy_src: bool,
     ) -> GuiResult<(GpuFrameStats, Option<SubmissionTicket>)> {
@@ -387,6 +424,7 @@ impl GpuBackend {
                     tr.w,
                     tr.h,
                     copy,
+                    export_slot,
                     present.is_some(),
                     final_layout,
                 )?;
@@ -493,6 +531,7 @@ fn record_final_barriers(
     w: u32,
     h: u32,
     copy: Option<(BufferId, u32)>,
+    export_slot: Option<ReservedExportSlot>,
     is_present: bool,
     final_layout: Option<TextureLayout>,
 ) -> GuiResult<()> {
@@ -501,17 +540,22 @@ fn record_final_barriers(
     } else {
         final_layout
     };
-    let cur = if let Some((buf, stride)) = copy {
+    let cur = if copy.is_some() || export_slot.is_some() {
         enc.try_texture_barrier(&[TextureBarrier::new(
             ct,
             TextureLayout::ColorAttachment,
             TextureLayout::TransferSrc,
         )])?;
-        enc.try_copy_texture_to_buffer(
-            ct,
-            buf,
-            &[BufferTextureCopyRegion::new_2d(w, h).with_bytes_per_row(stride)],
-        )?;
+        if let Some((buf, stride)) = copy {
+            enc.try_copy_texture_to_buffer(
+                ct,
+                buf,
+                &[BufferTextureCopyRegion::new_2d(w, h).with_bytes_per_row(stride)],
+            )?;
+        }
+        if let Some(reserved) = export_slot {
+            GpuFrameExportRing::record_copy_from_transfer_src(enc, ct, reserved)?;
+        }
         TextureLayout::TransferSrc
     } else {
         TextureLayout::ColorAttachment

@@ -260,11 +260,13 @@ pub fn try_composite_shared_windows(
         total_dirty = total_dirty.saturating_add(view.slot.dirty_tile_count);
     }
     let info = FrameCaptureInfo {
+        window_id: dotrs_gui_pal::PalWindowId::from_parts(0, 0),
         frame_seq: max_seq.max(1),
         pts_micros,
         width_px: desktop_width_px,
         height_px: desktop_height_px,
         dirty_tile_count: total_dirty,
+        dropped_frames_delta: 0,
     };
     CapturedFrame::try_from_tight_bgra8(info, CaptureTriggerKind::Continuous, desktop)
 }

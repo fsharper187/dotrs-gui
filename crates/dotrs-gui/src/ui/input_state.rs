@@ -1,3 +1,4 @@
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use dotrs_gui_pal::{KeyCode, KeyMod, MouseButton, PalEvent};
@@ -5,7 +6,9 @@ use dotrs_gui_pal::{KeyCode, KeyMod, MouseButton, PalEvent};
 use crate::color::{PointPx, RectPx};
 use crate::reactive::SignalId;
 use crate::resources::StreamSlotId;
+use crate::ui::ime_preedit_view::ImePreeditState;
 use crate::ui::layout::wheel_q8_to_px;
+use crate::ui::shared_dnd::WindowUiBridge;
 use crate::ui::types::{
     ControlId, ControlResponse, HitRegion, HitTable, LayerId, Sense, rect_contains_point,
 };
@@ -30,15 +33,20 @@ pub(crate) struct FrameInput {
     scroll_pos: Option<PointPx>,
     pub(crate) keys: Vec<(KeyCode, KeyMod, bool)>,
     pub(crate) text_inputs: Vec<char>,
+    pub(crate) dropped_files: Vec<String>,
+    pub(crate) dropped_pos_px: Option<PointPx>,
+    pub(crate) tab_consumed_by_widget: bool,
+    pending_tab_rev: Option<bool>,
 }
 
 /// 4 段 Z ヒット表・フォーカス・キャプチャ・DnD・スクロールをフレーム横断保持する状態コンテナ。
-#[derive(Default)]
 pub struct UiMemory {
     prev_hits: HitTable,
     pub(crate) curr_hits: HitTable,
     prev_focus_order: Vec<ControlId>,
     curr_focus_order: Vec<ControlId>,
+    prev_tab_capturers: Vec<ControlId>,
+    curr_tab_capturers: Vec<ControlId>,
     focused_id: Option<ControlId>,
     captured_id: Option<ControlId>,
     captured_down: bool,
@@ -47,6 +55,9 @@ pub struct UiMemory {
     pointer_pos: Option<PointPx>,
     last_click: Option<(ControlId, u64, PointPx)>,
     pub(crate) modifiers: KeyMod,
+    pub(crate) window_focused: bool,
+    pub(crate) tab_navigation_enabled: bool,
+    pub(crate) ime_preedit: ImePreeditState,
     pub(crate) drag_payload: Option<DragPayload>,
     pub(crate) scroll_entries: Vec<(ControlId, PointPx, PointPx)>,
     pub(crate) stream_slots: Vec<(SignalId, StreamSlotId)>,
@@ -54,6 +65,39 @@ pub struct UiMemory {
     now_micros: u64,
     pub(crate) frame: FrameInput,
     pub(crate) bridge: WidgetBridgeMemory,
+    pub(crate) win_bridge: WindowUiBridge,
+}
+
+impl Default for UiMemory {
+    fn default() -> Self {
+        Self {
+            prev_hits: HitTable::default(),
+            curr_hits: HitTable::default(),
+            prev_focus_order: Vec::new(),
+            curr_focus_order: Vec::new(),
+            prev_tab_capturers: Vec::new(),
+            curr_tab_capturers: Vec::new(),
+            focused_id: None,
+            captured_id: None,
+            captured_down: false,
+            captured_rect_fb: None,
+            right_press_id: None,
+            pointer_pos: None,
+            last_click: None,
+            modifiers: KeyMod::NONE,
+            window_focused: true,
+            tab_navigation_enabled: true,
+            ime_preedit: ImePreeditState::default(),
+            drag_payload: None,
+            scroll_entries: Vec::new(),
+            stream_slots: Vec::new(),
+            next_stream_slot: 0,
+            now_micros: 0,
+            frame: FrameInput::default(),
+            bridge: WidgetBridgeMemory::default(),
+            win_bridge: WindowUiBridge::default(),
+        }
+    }
 }
 
 impl UiMemory {
@@ -114,6 +158,8 @@ impl UiMemory {
         self.curr_hits.clear();
         core::mem::swap(&mut self.prev_focus_order, &mut self.curr_focus_order);
         self.curr_focus_order.clear();
+        core::mem::swap(&mut self.prev_tab_capturers, &mut self.curr_tab_capturers);
+        self.curr_tab_capturers.clear();
         if self.drag_payload.as_ref().is_some_and(|e| e.dropped) {
             self.drag_payload = None;
         }
@@ -122,11 +168,18 @@ impl UiMemory {
         self.bridge.begin_frame();
         self.bridge.popup.begin_frame(now_micros, events);
         for ev in events {
-            self.process_event(*ev, dpi_q8_8);
+            self.process_event(ev, dpi_q8_8);
         }
     }
 
     pub(crate) fn end_frame(&mut self) {
+        if let Some(rev) = self.frame.pending_tab_rev.take()
+            && !self.frame.tab_consumed_by_widget
+            && self.tab_navigation_enabled
+            && !self.ime_preedit.is_composing()
+        {
+            self.advance_focus_in(&self.curr_focus_order.clone(), rev);
+        }
         if !self.captured_down {
             self.captured_id = None;
             self.captured_rect_fb = None;
@@ -136,7 +189,7 @@ impl UiMemory {
         }
     }
 
-    fn process_event(&mut self, ev: PalEvent, dpi: u16) {
+    fn process_event(&mut self, ev: &PalEvent, dpi: u16) {
         match ev {
             PalEvent::MouseMove {
                 x_px,
@@ -144,8 +197,8 @@ impl UiMemory {
                 modifiers,
                 ..
             } => {
-                self.modifiers = modifiers;
-                let np = PointPx::new(x_px, y_px);
+                self.modifiers = *modifiers;
+                let np = PointPx::new(*x_px, *y_px);
                 if let Some(p) = self.pointer_pos
                     && self.captured_id.is_some()
                 {
@@ -169,7 +222,7 @@ impl UiMemory {
                 modifiers,
                 ..
             } => {
-                self.on_mouse_btn(button, true, PointPx::new(x_px, y_px), modifiers);
+                self.on_mouse_btn(*button, true, PointPx::new(*x_px, *y_px), *modifiers);
             }
             PalEvent::MouseUp {
                 button,
@@ -178,7 +231,7 @@ impl UiMemory {
                 modifiers,
                 ..
             } => {
-                self.on_mouse_btn(button, false, PointPx::new(x_px, y_px), modifiers);
+                self.on_mouse_btn(*button, false, PointPx::new(*x_px, *y_px), *modifiers);
             }
             PalEvent::MouseWheel {
                 delta_x_q8,
@@ -186,17 +239,17 @@ impl UiMemory {
                 modifiers,
                 ..
             } => {
-                self.modifiers = modifiers;
+                self.modifiers = *modifiers;
                 self.frame.scroll_delta.x = self
                     .frame
                     .scroll_delta
                     .x
-                    .saturating_add(wheel_q8_to_px(delta_x_q8, dpi));
+                    .saturating_add(wheel_q8_to_px(*delta_x_q8, dpi));
                 self.frame.scroll_delta.y = self
                     .frame
                     .scroll_delta
                     .y
-                    .saturating_add(wheel_q8_to_px(delta_y_q8, dpi).saturating_neg());
+                    .saturating_add(wheel_q8_to_px(*delta_y_q8, dpi).saturating_neg());
                 if let Some(pos) = self.pointer_pos {
                     self.frame.scroll_pos = Some(pos);
                     if !self.prev_hits.is_empty() {
@@ -206,18 +259,56 @@ impl UiMemory {
                 }
             }
             PalEvent::KeyDown { key, modifiers, .. } => {
-                self.modifiers = modifiers;
-                let tab = key == KeyCode::Tab
+                self.modifiers = *modifiers;
+                let is_tab = *key == KeyCode::Tab
                     && !modifiers.contains(KeyMod::CTRL)
                     && !modifiers.contains(KeyMod::ALT);
-                if tab {
-                    self.advance_focus(modifiers.contains(KeyMod::SHIFT));
+                let mut consumed = false;
+                if is_tab && self.tab_navigation_enabled && !self.ime_preedit.is_composing() {
+                    let focused_captures_tab = self
+                        .focused_id
+                        .is_some_and(|id| self.prev_tab_capturers.contains(&id));
+                    if focused_captures_tab {
+                        self.frame.pending_tab_rev = Some(modifiers.contains(KeyMod::SHIFT));
+                    } else {
+                        self.advance_focus(modifiers.contains(KeyMod::SHIFT));
+                        consumed = true;
+                    }
                 }
-                self.frame.keys.push((key, modifiers, tab));
+                self.frame.keys.push((*key, *modifiers, consumed));
             }
-            PalEvent::KeyUp { modifiers, .. } => self.modifiers = modifiers,
-            PalEvent::TextInput { ch, .. } => self.frame.text_inputs.push(ch),
-            PalEvent::Focused { focused: false, .. } => self.modifiers = KeyMod::NONE,
+            PalEvent::KeyUp { modifiers, .. } => self.modifiers = *modifiers,
+            PalEvent::TextInput { ch, .. } => self.frame.text_inputs.push(*ch),
+            PalEvent::Focused { focused, .. } => {
+                self.window_focused = *focused;
+                if !*focused {
+                    self.modifiers = KeyMod::NONE;
+                    self.captured_down = false;
+                    self.captured_id = None;
+                    self.captured_rect_fb = None;
+                    self.right_press_id = None;
+                    self.frame.keys.clear();
+                    self.ime_preedit.clear();
+                }
+            }
+            PalEvent::FilesDropped {
+                paths, x_px, y_px, ..
+            } => {
+                self.frame.dropped_files.extend(paths.iter().cloned());
+                self.frame.dropped_pos_px = Some(PointPx::new(*x_px, *y_px));
+            }
+            PalEvent::ImePreedit {
+                text,
+                target_byte_range,
+                cursor_byte,
+                ..
+            } => {
+                self.ime_preedit = ImePreeditState {
+                    text: text.clone(),
+                    target_byte_range: *target_byte_range,
+                    cursor_byte: *cursor_byte,
+                };
+            }
             _ => {}
         }
     }
@@ -317,6 +408,60 @@ impl UiMemory {
         self.focused_id = self.prev_focus_order.get(next).copied();
     }
 
+    fn advance_focus_in(&mut self, order: &[ControlId], rev: bool) {
+        let len = order.len();
+        if len == 0 {
+            self.focused_id = None;
+            return;
+        }
+        let pos = self
+            .focused_id
+            .and_then(|c| order.iter().position(|i| *i == c));
+        let next = match pos {
+            Some(i) if rev => i.checked_sub(1).unwrap_or(len.saturating_sub(1)),
+            Some(i) => (i.saturating_add(1)) % len,
+            None if rev => len.saturating_sub(1),
+            None => 0,
+        };
+        self.focused_id = order.get(next).copied();
+    }
+
+    pub(crate) fn register_tab_capturer(&mut self, id: ControlId) {
+        if !self.curr_tab_capturers.contains(&id) {
+            self.curr_tab_capturers.push(id);
+        }
+    }
+
+    pub(crate) fn is_pos_over_unoccluded(
+        &self,
+        id: ControlId,
+        layer: LayerId,
+        eff: RectPx,
+        pos: PointPx,
+    ) -> bool {
+        if !rect_contains_point(eff, pos) {
+            return false;
+        }
+        for top in LayerId::ALL_DESC {
+            for r in self.prev_hits.get(top).iter().rev() {
+                if top == layer && r.id == Some(id) {
+                    return true;
+                }
+                if r.blocks
+                    && r.rect
+                        .intersect(&r.clip)
+                        .is_some_and(|rr| rect_contains_point(rr, pos))
+                {
+                    return false;
+                }
+            }
+            if top == layer {
+                return true;
+            }
+        }
+        true
+    }
+
     pub(crate) fn block_pointer_rect(&mut self, l: LayerId, rect: RectPx, clip: RectPx) {
         self.push_hit(l, None, rect, clip, Sense::NONE);
     }
@@ -378,6 +523,10 @@ impl UiMemory {
             }
         }
         None
+    }
+
+    pub(crate) fn curr_hits(&self) -> &HitTable {
+        &self.curr_hits
     }
 
     pub(crate) fn is_pointer_over_unoccluded(

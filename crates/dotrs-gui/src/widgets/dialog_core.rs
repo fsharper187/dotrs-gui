@@ -274,6 +274,9 @@ fn step_focus(cfg: &DialogRunConfig<'_>, cur: usize, fwd: bool) -> usize {
 }
 
 fn consume_tab<C: UiCmd>(ui: &mut Ui<C>) -> Option<bool> {
+    if ui.is_ime_composing() {
+        return None;
+    }
     for (k, m, _) in ui.memory.frame.keys.iter_mut() {
         if *k == KeyCode::Tab && !m.contains(KeyMod::CTRL) && !m.contains(KeyMod::ALT) {
             *k = KeyCode::Unknown(TAB_MARK);

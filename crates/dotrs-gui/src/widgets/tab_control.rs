@@ -1,6 +1,6 @@
 //! 選択・閉じる・未保存マーカー・ドラッグ並替・横スクロール対応タブコントロール。
 
-use dotrs_gui_pal::CursorIcon;
+use dotrs_gui_pal::{CursorIcon, PalWindowId, ScreenPointPx};
 
 use crate::color::{PointPx, RectPx};
 use crate::reactive::Signal;
@@ -66,6 +66,24 @@ impl<'a> TabItem<'a> {
     }
 }
 
+/// 別 `MainWindow` への合流または画面外新規窓分離のイベント情報。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TabTearOffEvent {
+    pub tab_index: usize,
+    pub tab_id: u64,
+    pub screen_pos_px: ScreenPointPx,
+    pub grab_offset_px: PointPx,
+}
+
+/// 同一 `cross_window_group` を持つ別 `MainWindow` からのタブ受入情報。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TabExternalDropEvent {
+    pub source_window: PalWindowId,
+    pub tab_index: usize,
+    pub tab_id: u64,
+    pub insert_index: usize,
+}
+
 /// `TabControl::show` / `show_bar` の応答。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TabControlResponse {
@@ -76,6 +94,8 @@ pub struct TabControlResponse {
     pub closed_index: Option<usize>,
     pub closed_id: Option<u64>,
     pub reordered: Option<(usize, usize)>,
+    pub torn_off_to_screen: Option<TabTearOffEvent>,
+    pub accepted_external_tab: Option<TabExternalDropEvent>,
     pub body_rect: RectPx,
 }
 
@@ -114,6 +134,7 @@ pub struct TabControl<'a> {
     size: Option<SizeSpec>,
     tab_height_logical: i32,
     reorderable: bool,
+    cross_window_group: Option<&'a str>,
     enabled: bool,
     font_slot: FontSlotId,
     ppem_px: u16,
@@ -128,10 +149,15 @@ impl<'a> TabControl<'a> {
             size: None,
             tab_height_logical: 28,
             reorderable: true,
+            cross_window_group: None,
             enabled: true,
             font_slot: FontSlotId::TIER0,
             ppem_px: 0,
         }
+    }
+    pub const fn cross_window_group(mut self, group_key: &'a str) -> Self {
+        self.cross_window_group = Some(group_key);
+        self
     }
     pub const fn strip_side(mut self, side: TabStripSide) -> Self {
         self.strip_side = side;
@@ -234,6 +260,13 @@ impl<'a> TabControl<'a> {
         let left_press = ui.memory.bridge.press_pos_px;
         let sense = Sense::HOVER | Sense::CLICK | Sense::DRAG | Sense::SCROLL | Sense::KEY_FOCUS;
         let (mut act, mut sel_chg, mut closed, mut reord) = (0usize, false, None, None);
+        let (mut torn_off, mut ext_drop) = (None, None);
+        let (win_id, win_pos, supports_multi) = (
+            ui.window_id(),
+            ui.window_position_px(),
+            ui.supports_multi_main_windows(),
+        );
+        let cw_group = self.cross_window_group.filter(|g| !g.is_empty());
 
         let mut st = sync_tab_state(ui.memory, sid, None);
         let response = ui.control_at_rect(sid, strip, sense, self.enabled, |ctx, p| {
@@ -254,6 +287,52 @@ impl<'a> TabControl<'a> {
                 last_id,
                 ..TabState::default()
             };
+
+            if let Some(gk) = cw_group {
+                let sd = &mut ctx.memory.win_bridge.shared_drag;
+                if let Some((sw, sp, go, ti, tid)) = sd.tear_off_pending_source
+                    && sw == win_id
+                    && self.tabs.get(ti).is_some_and(|t| t.id == tid)
+                {
+                    if supports_multi {
+                        torn_off = Some(TabTearOffEvent {
+                            tab_index: ti,
+                            tab_id: tid,
+                            screen_pos_px: sp,
+                            grab_offset_px: go,
+                        });
+                    }
+                    sd.tear_off_pending_source = None;
+                }
+                if let Some(ad) = sd.active_tab.as_mut()
+                    && ad.group_key == gk
+                    && ad.source_window != win_id
+                    && let Some((tw, lp)) = ad.target_window
+                    && tw == win_id
+                    && rect_contains_point(strip, lp)
+                {
+                    let (ins, gx) = drop_target(&lays, vp, sx, lp.x, self.tabs.len());
+                    let ins_clamped = if self.tabs.is_empty() {
+                        0
+                    } else if lp.x >= vp.x.saturating_sub(sx).saturating_add(tot as i32) {
+                        self.tabs.len()
+                    } else {
+                        ins
+                    };
+                    if ad.released && !ad.accepted_by_target {
+                        ad.accepted_by_target = true;
+                        ext_drop = Some(TabExternalDropEvent {
+                            source_window: ad.source_window,
+                            tab_index: ad.tab_index,
+                            tab_id: ad.tab_id,
+                            insert_index: ins_clamped,
+                        });
+                        ctx.request_repaint();
+                    } else if !ad.released {
+                        guide = Some((gx, lp.x));
+                    }
+                }
+            }
 
             if en && max_s > 0 {
                 let w = ctx.scroll_delta_px();
@@ -298,7 +377,7 @@ impl<'a> TabControl<'a> {
                 }
                 let (thr, can_drag) = (
                     ctx.scale_px(4).max(2) as u64,
-                    self.reorderable && self.tabs.len() >= 2,
+                    (self.reorderable && self.tabs.len() >= 2) || cw_group.is_some(),
                 );
                 if ctx.is_active()
                     && ctx.dragged()
@@ -314,6 +393,22 @@ impl<'a> TabControl<'a> {
                         from_index: f,
                         tab_id: it.id,
                     });
+                    if let Some(gk) = cw_group {
+                        let grab = lays.get(f).map_or(PointPx::new(0, 0), |l| {
+                            PointPx::new(
+                                o.x.saturating_sub(vp.x.saturating_sub(sx).saturating_add(l.x)),
+                                o.y.saturating_sub(vp.y),
+                            )
+                        });
+                        let sp = ScreenPointPx::new(
+                            win_pos.x_px.saturating_add(cp.x),
+                            win_pos.y_px.saturating_add(cp.y),
+                        );
+                        ctx.memory
+                            .win_bridge
+                            .shared_drag
+                            .begin_tab_drag(gk, win_id, f, it.id, grab, sp);
+                    }
                     st.drag_sent = true;
                     ctx.request_repaint();
                 }
@@ -452,6 +547,8 @@ impl<'a> TabControl<'a> {
             closed_index: closed.map(|c| c.0),
             closed_id: closed.map(|c| c.1),
             reordered: reord,
+            torn_off_to_screen: torn_off,
+            accepted_external_tab: ext_drop,
             body_rect,
         }
     }

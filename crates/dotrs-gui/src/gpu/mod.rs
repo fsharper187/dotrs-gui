@@ -1,6 +1,9 @@
 //! `dotrs-gpu`（Vulkan 1.3 / Dynamic Rendering / Synchronization2）による GUI 描画バックエンド。
 
 pub use crate::gpu::backend::{GpuBackend, GpuBackendConfig, GpuFrameStats, WindowRenderJob};
+pub use crate::gpu::frame_export::{
+    ExportedGpuFrame, GPU_FRAME_EXPORT_RING_SLOTS, GpuFrameExportRing, GpuFrameTap,
+};
 pub use crate::gpu::glyph_atlas::{
     GlyphAcquireStatus, GlyphPlacement, GpuGlyphAtlas, GpuGlyphAtlasConfig,
 };
@@ -21,6 +24,7 @@ pub use crate::gpu::texture_table::{
 
 pub mod backend;
 pub mod batcher;
+pub mod frame_export;
 pub mod glyph_atlas;
 pub mod pipeline_set;
 pub mod readback_ring;

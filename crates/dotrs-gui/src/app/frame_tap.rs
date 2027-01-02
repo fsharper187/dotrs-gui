@@ -1,7 +1,6 @@
 //! アプリケーション駆動モード・実行ポリシー・単調増加 PTS・フレーム同期／提示ヘルパーです。
 
 use alloc::boxed::Box;
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use dotrs_gui_pal::{CursorIcon, DirtyRectPx, GuiPal, PalBackendKind, PalEvent, PalWindowId};
@@ -23,14 +22,14 @@ pub(crate) const WORKER_ACTIVE_WAIT_MICROS: u64 = 2_000;
 
 /// `M` / `C` に依存しない `App` 共通設定です（単相化肥大防止用）。
 pub(crate) struct AppConfig {
-    pub(crate) title: String,
-    pub(crate) width_px: u32,
-    pub(crate) height_px: u32,
+    pub(crate) window_options: crate::app::window_options::WindowOptions,
     pub(crate) loop_mode: LoopMode,
     pub(crate) continuous_interval_micros: u64,
     pub(crate) execution_policy: AsyncExecutionPolicy,
     pub(crate) theme: Theme,
     pub(crate) capture_tap: Option<Box<dyn FrameCaptureTap>>,
+    #[cfg(feature = "gpu")]
+    pub(crate) gpu_frame_tap: Option<Box<dyn crate::gpu::GpuFrameTap>>,
     pub(crate) prefer_cpu_renderer: bool,
     pub(crate) always_readback: bool,
 }
@@ -38,14 +37,16 @@ pub(crate) struct AppConfig {
 impl AppConfig {
     pub(crate) fn new(title: &str, width_px: u32, height_px: u32) -> Self {
         Self {
-            title: String::from(title),
-            width_px,
-            height_px,
+            window_options: crate::app::window_options::WindowOptions::new(
+                title, width_px, height_px,
+            ),
             loop_mode: LoopMode::EventDriven,
             continuous_interval_micros: DEFAULT_CONTINUOUS_INTERVAL_MICROS,
             execution_policy: AsyncExecutionPolicy::Auto,
             theme: Theme::dark(),
             capture_tap: None,
+            #[cfg(feature = "gpu")]
+            gpu_frame_tap: None,
             prefer_cpu_renderer: false,
             always_readback: false,
         }
@@ -163,8 +164,10 @@ pub enum AsyncExecutionPolicy {
 }
 
 /// 提示済みフレームのメタデータです。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FrameCaptureInfo {
+    /// 対象ウィンドウの識別子です。
+    pub window_id: PalWindowId,
     /// 1 始まりの累計描画フレーム番号です。
     pub frame_seq: u64,
     /// 整数演算のみで厳密単調増加が保証された提示タイムスタンプ（マイクロ秒）です。
@@ -175,6 +178,8 @@ pub struct FrameCaptureInfo {
     pub height_px: u32,
     /// このフレームで更新された Dirty タイル数です（取得不可の場合は `0`）。
     pub dirty_tile_count: u32,
+    /// 前回排出以降にリング満杯やビジーでスキップされたフレーム枚数です。
+    pub dropped_frames_delta: u32,
 }
 
 /// フレーム提示直後に呼び出されるキャプチャ観測フックです。
@@ -460,7 +465,11 @@ pub(crate) fn render_and_present_frame(
     clear_color: ColorBgra8,
     now_micros: u64,
 ) -> GuiResult<()> {
-    if st.capture_tap.is_some() {
+    #[cfg(feature = "gpu")]
+    let has_gpu_tap = st.renderer.gpu_frame_tap.is_some();
+    #[cfg(not(feature = "gpu"))]
+    let has_gpu_tap = false;
+    if st.capture_tap.is_some() || has_gpu_tap {
         return crate::app::capture_bridge::render_and_present_with_tap(
             st,
             display_list,
@@ -511,11 +520,13 @@ pub(crate) fn render_and_present_frame(
     let pts = st.pts_tracker.next_pts_micros(now_micros);
     if let Some(tap) = st.capture_tap.as_mut() {
         let info = FrameCaptureInfo {
+            window_id: st.main_window,
             frame_seq: *st.rendered_frame_count,
             pts_micros: pts,
             width_px: st.width_px,
             height_px: st.height_px,
             dirty_tile_count: 0,
+            dropped_frames_delta: 0,
         };
         let cpu_slice = if st.last_readback_bgra8.is_empty() {
             None

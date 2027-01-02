@@ -17,11 +17,19 @@ use crate::types::{
     CursorIcon, DPI_SCALE_100_Q8_8, DirtyRectPx, PalWindowId, RawSurfaceToken, WindowDescriptor,
     WindowKind, WindowSizePx, WindowVisibility,
 };
+use crate::win32_chrome::{self as chrome, Win32WindowExt};
+use crate::win32_drop_ime as drop_ime;
 use crate::win32_ffi as ffi;
+use crate::win32_ffi_ext as ffi_ext;
+use crate::window_ext::FileDropQuota;
 
 static CLASS_SEQ: AtomicU32 = AtomicU32::new(1);
 static CURRENT_GET_WINDOW_LONG: AtomicUsize = AtomicUsize::new(0);
 static CURRENT_DEF_WND_PROC: AtomicUsize = AtomicUsize::new(0);
+
+pub(crate) const fn stale_err_pub() -> PalError {
+    stale_err()
+}
 
 const fn stale_err() -> PalError {
     PalError::from_static(
@@ -34,19 +42,21 @@ fn win_err(kind: PalErrorKind, msg: &'static str) -> PalError {
     PalError::from_static(kind, msg).with_code(unsafe { ffi::GetLastError() } as i32)
 }
 
-struct SharedSink {
+pub(crate) struct SharedSink {
     events: Mutex<VecDeque<PalEvent>>,
-    def_window_proc_w: ffi::PfnDefWindowProcW,
-    set_window_pos: ffi::PfnSetWindowPos,
+    pub(crate) def_window_proc_w: ffi::PfnDefWindowProcW,
+    pub(crate) set_window_pos: ffi::PfnSetWindowPos,
     get_key_state: ffi::PfnGetKeyState,
     set_capture: ffi::PfnSetCapture,
     release_capture: ffi::PfnReleaseCapture,
-    set_cursor: ffi::PfnSetCursor,
+    pub(crate) set_cursor: ffi::PfnSetCursor,
     validate_rect: Option<ffi::PfnValidateRect>,
+    pub(crate) ext: ffi_ext::Win32ApisExt,
+    pub(crate) drop_quota: Cell<FileDropQuota>,
 }
 
 impl SharedSink {
-    fn push(&self, ev: PalEvent) {
+    pub(crate) fn push(&self, ev: PalEvent) {
         self.events.lock().push_back(ev);
     }
 
@@ -68,21 +78,22 @@ impl SharedSink {
     }
 }
 
-struct WindowCtx {
+pub(crate) struct WindowCtx {
     sink: *const SharedSink,
-    id: PalWindowId,
+    pub(crate) id: PalWindowId,
     high_surrogate: Cell<Option<u16>>,
     mouse_mask: Cell<u8>,
-    dpi_scale_q8_8: Cell<u16>,
+    pub(crate) dpi_scale_q8_8: Cell<u16>,
     cursor: Cell<*mut c_void>,
+    pub(crate) ext: Win32WindowExt,
 }
 
-struct Win32WindowSlot {
-    generation: u32,
-    alive: bool,
-    owner: Option<PalWindowId>,
-    hwnd: *mut c_void,
-    ctx_ptr: *mut WindowCtx,
+pub(crate) struct Win32WindowSlot {
+    pub(crate) generation: u32,
+    pub(crate) alive: bool,
+    pub(crate) owner: Option<PalWindowId>,
+    pub(crate) hwnd: *mut c_void,
+    pub(crate) ctx_ptr: *mut WindowCtx,
 }
 
 unsafe extern "system" fn wnd_proc(
@@ -118,6 +129,12 @@ fn handle_message(
     wparam: usize,
     lparam: isize,
 ) -> isize {
+    if let Some(r) = chrome::handle_chrome_message(ctx, sink, hwnd, msg, wparam, lparam) {
+        return r;
+    }
+    if let Some(r) = drop_ime::handle_drop_ime_message(ctx, sink, hwnd, msg, wparam, lparam) {
+        return r;
+    }
     match msg {
         ffi::WM_CLOSE => {
             sink.push(PalEvent::CloseRequested { window: ctx.id });
@@ -200,18 +217,23 @@ fn handle_message(
             unsafe { (sink.def_window_proc_w)(hwnd, msg, wparam, lparam) }
         }
         ffi::WM_KEYDOWN | ffi::WM_SYSKEYDOWN => {
+            if drop_ime::should_pass_key_to_ime(ctx, wparam) {
+                return unsafe { (sink.def_window_proc_w)(hwnd, msg, wparam, lparam) };
+            }
+            let key = drop_ime::decode_vk_event(sink, wparam as u16, lparam);
             sink.push(PalEvent::KeyDown {
                 window: ctx.id,
-                key: ffi::map_vk_to_keycode(wparam as u16),
+                key,
                 modifiers: sink.current_modifiers(),
                 repeat: (lparam as usize & (1usize << 30)) != 0,
             });
             0
         }
         ffi::WM_KEYUP | ffi::WM_SYSKEYUP => {
+            let key = drop_ime::decode_vk_event(sink, wparam as u16, lparam);
             sink.push(PalEvent::KeyUp {
                 window: ctx.id,
-                key: ffi::map_vk_to_keycode(wparam as u16),
+                key,
                 modifiers: sink.current_modifiers(),
             });
             0
@@ -343,11 +365,11 @@ fn handle_wm_char(ctx: &WindowCtx, sink: &SharedSink, unit: u16) {
 
 /// 動的ロード済み Win32 API 群を用いたマルチウィンドウ PAL 実装です。
 pub(crate) struct Win32Pal {
-    apis: ffi::Win32Apis,
-    hinstance: *mut c_void,
-    class_name_w: Vec<u16>,
-    slots: Vec<Win32WindowSlot>,
-    sink: Box<SharedSink>,
+    pub(crate) apis: ffi::Win32Apis,
+    pub(crate) hinstance: *mut c_void,
+    pub(crate) class_name_w: Vec<u16>,
+    pub(crate) slots: Vec<Win32WindowSlot>,
+    pub(crate) sink: Box<SharedSink>,
 }
 
 // ウィンドウ操作は呼び出し側で直列管理され、内部イベントキューは Mutex 保護される。
@@ -407,6 +429,8 @@ impl Win32Pal {
             release_capture: apis.user32.release_capture,
             set_cursor: apis.user32.set_cursor,
             validate_rect: apis.user32.validate_rect,
+            ext: ffi_ext::Win32ApisExt::load(),
+            drop_quota: Cell::new(FileDropQuota::DEFAULT),
         });
         Ok(Self {
             apis,
@@ -525,6 +549,7 @@ impl Win32Pal {
             mouse_mask: Cell::new(0),
             dpi_scale_q8_8: Cell::new(dpi_q8_8),
             cursor: Cell::new(cursor),
+            ext: Win32WindowExt::from_desc(desc),
         }));
         unsafe {
             let _ = (self.apis.user32.set_window_long_ptr_w)(
@@ -548,6 +573,7 @@ impl Win32Pal {
         } else {
             self.slots.push(entry);
         }
+        chrome::on_window_created(self, id, desc);
         Ok(id)
     }
 
@@ -688,15 +714,25 @@ impl Win32Pal {
         icon: CursorIcon,
     ) -> PalResult<()> {
         let slot = self.slot(window).ok_or_else(stale_err)?;
-        let res = ffi::cursor_resource_id(icon) as *const u16;
-        let hc = unsafe { (self.apis.user32.load_cursor_w)(core::ptr::null_mut(), res) };
-        if !slot.ctx_ptr.is_null() {
-            unsafe { (*slot.ctx_ptr).cursor.set(hc) };
-        }
-        if !hc.is_null() {
+        let hidden = icon == CursorIcon::Hidden;
+        let hc = if hidden {
+            core::ptr::null_mut()
+        } else {
             unsafe {
-                let _ = (self.apis.user32.set_cursor)(hc);
+                (self.apis.user32.load_cursor_w)(
+                    core::ptr::null_mut(),
+                    ffi::cursor_resource_id(icon) as *const u16,
+                )
             }
+        };
+        if !slot.ctx_ptr.is_null() {
+            unsafe {
+                (*slot.ctx_ptr).ext.cursor_hidden.set(hidden);
+                (*slot.ctx_ptr).cursor.set(hc);
+            }
+        }
+        unsafe {
+            let _ = (self.apis.user32.set_cursor)(hc);
         }
         Ok(())
     }
@@ -714,64 +750,8 @@ impl Win32Pal {
         Ok(())
     }
 
-    fn destroy_slot_by_id(&mut self, id: PalWindowId) {
-        let Ok(idx) = usize::try_from(id.index) else {
-            return;
-        };
-        let Some(slot) = self.slots.get_mut(idx) else {
-            return;
-        };
-        if !slot.alive || slot.generation != id.generation {
-            return;
-        }
-        let hwnd = slot.hwnd;
-        let ctx_ptr = slot.ctx_ptr;
-        slot.alive = false;
-        slot.owner = None;
-        slot.hwnd = core::ptr::null_mut();
-        slot.ctx_ptr = core::ptr::null_mut();
-        let next = slot.generation.wrapping_add(1);
-        slot.generation = if next == 0 { 1 } else { next };
-        if !hwnd.is_null() {
-            unsafe {
-                let _ = (self.apis.user32.set_window_long_ptr_w)(hwnd, ffi::GWLP_USERDATA, 0);
-                let _ = (self.apis.user32.destroy_window)(hwnd);
-            }
-        }
-        if !ctx_ptr.is_null() {
-            unsafe { drop(Box::from_raw(ctx_ptr)) };
-        }
-    }
-
-    fn slot(&self, id: PalWindowId) -> Option<&Win32WindowSlot> {
+    pub(crate) fn slot(&self, id: PalWindowId) -> Option<&Win32WindowSlot> {
         let slot = self.slots.get(usize::try_from(id.index).ok()?)?;
         (slot.alive && slot.generation == id.generation && id.generation != 0).then_some(slot)
-    }
-}
-
-impl Drop for Win32Pal {
-    fn drop(&mut self) {
-        let ids: Vec<PalWindowId> = self
-            .slots
-            .iter()
-            .enumerate()
-            .filter_map(|(i, s)| {
-                s.alive
-                    .then(|| u32::try_from(i).ok())
-                    .flatten()
-                    .map(|idx| PalWindowId::from_parts(idx, s.generation))
-            })
-            .collect();
-        for id in ids.into_iter().rev() {
-            self.destroy_slot_by_id(id);
-        }
-        if !self.hinstance.is_null() && !self.class_name_w.is_empty() {
-            unsafe {
-                let _ = (self.apis.user32.unregister_class_w)(
-                    self.class_name_w.as_ptr(),
-                    self.hinstance,
-                );
-            }
-        }
     }
 }

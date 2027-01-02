@@ -37,6 +37,7 @@ pub struct ColorPicker<'a, Cmd: UiCmd = ()> {
     show_channel_steppers: bool,
     width: u32,
     sv_height: u32,
+    size: Option<SizeSpec>,
     enabled: bool,
     async_action: Option<&'a AsyncAction>,
     on_change: Option<fn(Rgba8Straight) -> Cmd>,
@@ -54,6 +55,7 @@ impl<'a, Cmd: UiCmd> ColorPicker<'a, Cmd> {
             show_channel_steppers: true,
             width: 248,
             sv_height: 132,
+            size: None,
             enabled: true,
             async_action: None,
             on_change: None,
@@ -95,6 +97,11 @@ impl<'a, Cmd: UiCmd> ColorPicker<'a, Cmd> {
         self
     }
 
+    pub const fn size(mut self, size: SizeSpec) -> Self {
+        self.size = Some(size);
+        self
+    }
+
     pub const fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
         self
@@ -124,10 +131,17 @@ impl<'a, Cmd: UiCmd> ColorPicker<'a, Cmd> {
             enabled: eff,
         };
         let h_logical = compute_picker_height_logical(&cfg);
-        let size = SizeSpec::fixed(
-            cfg.width_logical.min(i32::MAX as u32) as i32,
-            h_logical.min(i32::MAX as u32) as i32,
-        );
+        let stretch = self.size.is_some() || ui.layout.has_precomputed_cell();
+        let size = self.size.unwrap_or_else(|| {
+            if ui.layout.has_precomputed_cell() {
+                SizeSpec::Fill
+            } else {
+                SizeSpec::fixed(
+                    cfg.width_logical.min(i32::MAX as u32) as i32,
+                    h_logical.min(i32::MAX as u32) as i32,
+                )
+            }
+        });
         let sense = if eff {
             Sense::HOVER | Sense::CLICK | Sense::DRAG | Sense::KEY_FOCUS
         } else {
@@ -136,7 +150,7 @@ impl<'a, Cmd: UiCmd> ColorPicker<'a, Cmd> {
         let mut next_state = self.state.get();
         let mut step_out = None;
         ui.control_enabled(self.state, size, sense, eff, |ctx, p| {
-            let lay = build_layout(ctx.rect(), &cfg, |v| ctx.scale_px(v));
+            let lay = build_layout(ctx.rect(), &cfg, stretch, |v| ctx.scale_px(v));
             let prev = next_state.rgba();
             let (mut out, extra_click) = run_color_picker_core(ctx, &mut next_state, &cfg, &lay);
             let sw_h = ctx.scale_px(18).max(10) as u32;
@@ -219,27 +233,70 @@ fn compute_picker_height_logical(cfg: &PickerCfg<'_>) -> u32 {
     h
 }
 
-fn build_layout(r: RectPx, cfg: &PickerCfg<'_>, sc: impl Fn(i32) -> i32) -> PickerLayout {
+fn build_layout(
+    r: RectPx,
+    cfg: &PickerCfg<'_>,
+    stretch: bool,
+    sc: impl Fn(i32) -> i32,
+) -> PickerLayout {
     let (pad, gap) = (s_u32(&sc, 6, 2), s_u32(&sc, 6, 2));
     let (ix, iw, mut y) = (
         r.x + pad as i32,
         r.width.saturating_sub(pad * 2),
         r.y + pad as i32,
     );
-    let hue_w = s_u32(&sc, 18, 12).min(iw / 4);
-    let sv_h = s_u32(&sc, cfg.sv_height_logical.min(i32::MAX as u32) as i32, 48);
+    let hue_w = s_u32(&sc, 18, 12).min((iw / 4).max(1));
+    let ah = if cfg.show_alpha {
+        s_u32(&sc, 16, 10)
+    } else {
+        0
+    };
+    let hh = if cfg.show_hex_input {
+        s_u32(&sc, 24, 16)
+    } else {
+        0
+    };
+    let sh_row = if cfg.show_channel_steppers {
+        s_u32(&sc, 22, 16)
+    } else {
+        0
+    };
+    let sw_sg = s_u32(&sc, 3, 1);
+    let sw_cell = (iw.saturating_sub(sw_sg * 7) / 8).max(8);
+    let sw_h_est = if cfg.show_swatches && !cfg.swatches.is_empty() {
+        let rows = cfg.swatches.len().div_ceil(8) as u32;
+        let sw_h = s_u32(&sc, 18, 10).min(sw_cell.max(12));
+        rows.saturating_mul(sw_h.saturating_add(sw_sg))
+    } else {
+        0
+    };
+    let sv_h = if stretch {
+        let mut extras = pad.saturating_mul(2).saturating_add(gap);
+        if ah > 0 {
+            extras = extras.saturating_add(ah.saturating_add(gap));
+        }
+        if hh > 0 {
+            extras = extras.saturating_add(hh.saturating_add(gap));
+        }
+        if sh_row > 0 {
+            extras = extras.saturating_add(sh_row.saturating_add(gap));
+        }
+        extras = extras.saturating_add(sw_h_est);
+        r.height.saturating_sub(extras).max(16)
+    } else {
+        s_u32(&sc, cfg.sv_height_logical.min(i32::MAX as u32) as i32, 48)
+    };
     let sv_w = iw.saturating_sub(hue_w + gap).max(16);
     let sv = RectPx::new(ix, y, sv_w, sv_h);
     let hue = RectPx::new(ix + (sv_w + gap) as i32, y, hue_w, sv_h);
     y += (sv_h + gap) as i32;
     let alpha = cfg.show_alpha.then(|| {
-        let ah = s_u32(&sc, 16, 10);
         let rr = RectPx::new(ix, y, iw, ah);
         y += (ah + gap) as i32;
         rr
     });
     let (preview, hex) = if cfg.show_hex_input {
-        let (hh, pw) = (s_u32(&sc, 24, 16), s_u32(&sc, 44, 24).min(iw / 3));
+        let pw = s_u32(&sc, 44, 24).min((iw / 3).max(1));
         let hr = RectPx::new(ix + (pw + gap) as i32, y, iw.saturating_sub(pw + gap), hh);
         let pr = RectPx::new(ix, y, pw, hh);
         y += (hh + gap) as i32;
@@ -248,15 +305,12 @@ fn build_layout(r: RectPx, cfg: &PickerCfg<'_>, sc: impl Fn(i32) -> i32) -> Pick
         (None, None)
     };
     let stepper_row = cfg.show_channel_steppers.then(|| {
-        let sh = s_u32(&sc, 22, 16);
-        let rr = RectPx::new(ix, y, iw, sh);
-        y += (sh + gap) as i32;
+        let rr = RectPx::new(ix, y, iw, sh_row);
+        y += (sh_row + gap) as i32;
         rr
     });
-    let swatch_origin = (cfg.show_swatches && !cfg.swatches.is_empty()).then(|| {
-        let sg = s_u32(&sc, 3, 1);
-        (ix, y, (iw.saturating_sub(sg * 7) / 8).max(8), sg)
-    });
+    let swatch_origin =
+        (cfg.show_swatches && !cfg.swatches.is_empty()).then_some((ix, y, sw_cell, sw_sg));
     PickerLayout {
         sv,
         hue,
