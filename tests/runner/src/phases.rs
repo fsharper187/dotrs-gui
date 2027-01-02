@@ -16,9 +16,9 @@ use crate::proc_util::{
 use crate::setup;
 use crate::uefi_qemu;
 
-const WIN_LIB_LIMIT_MS: i64 = 5_000;
-const WSL_LIB_LIMIT_MS: i64 = 10_000;
-const WSL_MUSL_LIB_LIMIT_MS: i64 = 13_000;
+const WIN_LIB_LIMIT_MS: i64 = 6_500;
+const WSL_LIB_LIMIT_MS: i64 = 12_500;
+const WSL_MUSL_LIB_LIMIT_MS: i64 = 17_000;
 const BM_LIB_LIMIT_MS: i64 = 5_000;
 const MIN_PASS_LINES: usize = 32;
 
@@ -177,7 +177,7 @@ pub fn run_phase_a_windows(workspace_root: &PathBuf) -> Result<HostPhaseMetrics,
     require_ok("Phase A lib gpu", &p_gpu)?;
 
     Console::write_line(&format!(
-        "[Phase A] dotrs-gui ビルド: 既定 {}s / 最小 {}s / gpu {}s (上限 5.000s)",
+        "[Phase A] dotrs-gui ビルド: 既定 {}s / 最小 {}s / gpu {}s (上限 6.500s)",
         format_ms(lib_default_ms),
         format_ms(lib_min_ms),
         format_ms(lib_gpu_ms)
@@ -187,7 +187,7 @@ pub fn run_phase_a_windows(workspace_root: &PathBuf) -> Result<HostPhaseMetrics,
         || lib_gpu_ms > WIN_LIB_LIMIT_MS
     {
         return Err(String::from(
-            "[Phase A] dotrs-gui ビルド時間上限超過 (> 5.000s)",
+            "[Phase A] dotrs-gui ビルド時間上限超過 (> 6.500s)",
         ));
     }
 

@@ -74,6 +74,10 @@ pub use crate::ui::{
     UiMemory, clamp_popup_rect, flip_or_clamp_popup_rect, place_dropdown_rect, place_submenu_rect,
     place_tooltip_rect, scale_logical_to_px, try_sync_stream_bindings, unscale_px_to_logical,
 };
+pub use crate::version::{
+    DOTRS_GUI_ABI_VERSION, DOTRS_GUI_VERSION, DOTRS_GUI_VERSION_MAJOR, DOTRS_GUI_VERSION_MINOR,
+    DOTRS_GUI_VERSION_PATCH, GuiVersionInfo, dotrs_gui_version_info,
+};
 pub use crate::widgets::{
     Button, CanvasPaintCtx, CanvasPanButtons, CanvasState, CanvasTransform, CanvasView,
     CanvasViewResponse, CanvasWheelMode, CheckBox, ColorDragPart, ColorPicker, ColorPickerResponse,
@@ -118,4 +122,5 @@ pub mod remote;
 pub mod renderer;
 pub mod resources;
 pub mod ui;
+pub mod version;
 pub mod widgets;

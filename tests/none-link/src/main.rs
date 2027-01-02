@@ -9,6 +9,7 @@ mod probe_v043;
 mod probe_v044;
 mod probe_v045;
 mod probe_v050;
+mod probe_v100;
 mod scene_v041;
 mod v04_probe;
 
@@ -350,6 +351,7 @@ fn run_phase_d_uefi_gop() -> Result<(), &'static str> {
         render_w,
         render_h,
     )?;
+    let _ = black_box(probe_v100::run_v100_full_api_probe(0x0100_0000)?);
     Ok(())
 }
 
@@ -435,6 +437,11 @@ fn run_phase_e_bare_metal() -> i32 {
             score = score.saturating_add(1);
         }
         if black_box(probe_v050::retain_v050_symbols_no_fpu()) > 0 {
+            score = score.saturating_add(1);
+        }
+        if let Ok(d) = probe_v100::run_v100_full_api_probe(0x0100_0000)
+            && black_box(d) > 0
+        {
             score = score.saturating_add(1);
         }
         #[cfg(feature = "compression")]

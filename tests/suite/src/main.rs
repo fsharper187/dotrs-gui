@@ -23,6 +23,13 @@ mod v050_capture_record_tests;
 mod v050_compositor_tests;
 mod v050_record_tests;
 mod v050_remote_compositor_tests;
+mod v100_all_tests;
+mod v100_flagship_workspace_stress_tests;
+#[cfg(feature = "gpu")]
+mod v100_gpu_gc_and_vram_audit_tests;
+mod v100_lifecycle_and_resource_leak_tests;
+mod v100_performance_benchmark_tests;
+mod v100_pipeline_and_backend_parity_tests;
 mod widgets_app_parity_tests;
 mod widgets_bars_tooltip_parity_tests;
 mod widgets_basic_tests;
@@ -182,6 +189,7 @@ fn suite_main() -> i32 {
     run_group(v050_record_tests::CASES, &mut passed, &mut total);
     run_group(v050_remote_compositor_tests::CASES, &mut passed, &mut total);
     run_group(v050_compositor_tests::CASES, &mut passed, &mut total);
+    run_group(v100_all_tests::CASES, &mut passed, &mut total);
 
     Console::write_line(&format!("[SUITE] {passed}/{total} passed"));
     if passed == total && total >= 32 { 0 } else { 1 }

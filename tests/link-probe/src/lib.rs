@@ -9,6 +9,7 @@ mod probe_v043;
 mod probe_v044;
 mod probe_v045;
 mod probe_v050;
+mod probe_v100;
 
 use alloc::string::String;
 use alloc::vec;
@@ -372,6 +373,9 @@ pub extern "C" fn dotrs_gui_link_probe_run(seed: u32) -> u64 {
     acc = acc.wrapping_add(probe_v044::run_v044_link_probe(seed));
     acc = acc.wrapping_add(probe_v045::run_probe_v045());
     acc = acc.wrapping_add(probe_v050::run_probe_v050());
+    if let Ok(v100) = probe_v100::run_v100_full_api_probe(seed ^ 0x0100_0000) {
+        acc = acc.wrapping_add(black_box(v100));
+    }
 
     #[cfg(feature = "gpu")]
     {
