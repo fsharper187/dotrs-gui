@@ -7,6 +7,7 @@ extern crate alloc;
 mod probe_v042;
 mod probe_v043;
 mod probe_v044;
+mod probe_v045;
 mod scene_v041;
 mod v04_probe;
 
@@ -332,6 +333,14 @@ fn run_phase_d_uefi_gop() -> Result<(), &'static str> {
         render_w,
         render_h,
     )?;
+    probe_v045::render_v045_uefi_gop_scene(
+        &mut pal,
+        main_win,
+        &mut renderer,
+        &resources,
+        render_w,
+        render_h,
+    )?;
     Ok(())
 }
 
@@ -411,6 +420,9 @@ fn run_phase_e_bare_metal() -> i32 {
             score = score.saturating_add(1);
         }
         if probe_v044::run_v044_bare_metal_probe().is_ok() {
+            score = score.saturating_add(1);
+        }
+        if black_box(probe_v045::retain_v045_symbols_no_fpu()) > 0 {
             score = score.saturating_add(1);
         }
         #[cfg(feature = "compression")]
