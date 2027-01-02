@@ -29,6 +29,8 @@ mod widgets_v042_parity_tests;
 mod widgets_v043_mdi_dock_tests;
 mod widgets_v043_tab_split_float_tests;
 mod widgets_v043_toolwin_parity_tests;
+mod widgets_v044_grid_parity_tests;
+mod widgets_v044_list_tree_tests;
 
 use alloc::format;
 use dotrs::System::Console;
@@ -151,6 +153,12 @@ fn suite_main() -> i32 {
     run_group(widgets_v043_mdi_dock_tests::CASES, &mut passed, &mut total);
     run_group(
         widgets_v043_toolwin_parity_tests::CASES,
+        &mut passed,
+        &mut total,
+    );
+    run_group(widgets_v044_list_tree_tests::CASES, &mut passed, &mut total);
+    run_group(
+        widgets_v044_grid_parity_tests::CASES,
         &mut passed,
         &mut total,
     );

@@ -6,6 +6,7 @@ extern crate alloc;
 mod probe_v041;
 mod probe_v042;
 mod probe_v043;
+mod probe_v044;
 
 use alloc::string::String;
 use alloc::vec;
@@ -366,6 +367,7 @@ pub extern "C" fn dotrs_gui_link_probe_run(seed: u32) -> u64 {
     acc = acc.wrapping_add(probe_v041::probe_v041_controls(seed));
     acc = acc.wrapping_add(probe_v042::probe_v042_controls(seed));
     acc = acc.wrapping_add(probe_v043::run_v043_link_probe(seed));
+    acc = acc.wrapping_add(probe_v044::run_v044_link_probe(seed));
 
     #[cfg(feature = "gpu")]
     {
@@ -385,6 +387,7 @@ pub extern "C" fn dotrs_gui_link_probe_run(seed: u32) -> u64 {
         acc = acc.wrapping_add(black_box(probe_v041::probe_v041_app_link()));
         acc = acc.wrapping_add(black_box(probe_v042::probe_v042_app_link()));
         acc = acc.wrapping_add(black_box(probe_v043::probe_v043_app_link()));
+        acc = acc.wrapping_add(black_box(probe_v044::probe_v044_app_link()));
         #[cfg(feature = "gpu")]
         {
             let _ = black_box(GpuBackend::try_create(GpuBackendConfig::new()));

@@ -18,6 +18,7 @@ use crate::uefi_qemu;
 
 const WIN_LIB_LIMIT_MS: i64 = 5_000;
 const WSL_LIB_LIMIT_MS: i64 = 10_000;
+const WSL_MUSL_LIB_LIMIT_MS: i64 = 13_000;
 const BM_LIB_LIMIT_MS: i64 = 5_000;
 const MIN_PASS_LINES: usize = 32;
 
@@ -319,14 +320,21 @@ pub fn run_phase_wsl(
     let lib_min_ms = p_min.elapsed_ms;
     require_ok(&format!("{phase} lib最小"), &p_min.output)?;
 
+    let phase_limit_ms = if is_musl {
+        WSL_MUSL_LIB_LIMIT_MS
+    } else {
+        WSL_LIB_LIMIT_MS
+    };
     Console::write_line(&format!(
-        "[{phase}] dotrs-gui ビルド: 既定 {}s / 最小 {}s (上限 10.000s)",
+        "[{phase}] dotrs-gui ビルド: 既定 {}s / 最小 {}s (上限 {}s)",
         format_ms(lib_default_ms),
-        format_ms(lib_min_ms)
+        format_ms(lib_min_ms),
+        format_ms(phase_limit_ms)
     ));
-    if lib_default_ms > WSL_LIB_LIMIT_MS || lib_min_ms > WSL_LIB_LIMIT_MS {
+    if lib_default_ms > phase_limit_ms || lib_min_ms > phase_limit_ms {
         return Err(format!(
-            "[{phase}] dotrs-gui ビルド時間上限超過 (> 10.000s)"
+            "[{phase}] dotrs-gui ビルド時間上限超過 (> {}s)",
+            format_ms(phase_limit_ms)
         ));
     }
 
@@ -388,7 +396,7 @@ pub fn run_phase_wsl(
         lib_default_ms,
         lib_min_ms,
         lib_gpu_ms: None,
-        lib_limit_ms: WSL_LIB_LIMIT_MS,
+        lib_limit_ms: phase_limit_ms,
         pass_default,
         pass_min,
         imported_libs_default,

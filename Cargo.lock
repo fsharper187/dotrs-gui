@@ -68,7 +68,7 @@ dependencies = [
 
 [[package]]
 name = "dotrs-gui"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "dotrs",
  "dotrs-font",
@@ -78,7 +78,7 @@ dependencies = [
 
 [[package]]
 name = "dotrs-gui-link-probe"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "dotrs-gui",
  "dotrs-gui-pal",
@@ -86,7 +86,7 @@ dependencies = [
 
 [[package]]
 name = "dotrs-gui-none-link"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "dotrs",
  "dotrs-font",
@@ -96,21 +96,21 @@ dependencies = [
 
 [[package]]
 name = "dotrs-gui-pal"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "dotrs",
 ]
 
 [[package]]
 name = "dotrs-gui-runner"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "dotrs",
 ]
 
 [[package]]
 name = "dotrs-gui-test-suite"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "dotrs",
  "dotrs-font",

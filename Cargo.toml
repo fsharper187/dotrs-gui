@@ -16,7 +16,7 @@ default-members = [
 ]
 
 [workspace.package]
-version = "0.4.3"
+version = "0.4.4"
 edition = "2024"
 license-file = "LICENSE"
 
@@ -28,7 +28,12 @@ dotrs-fontc = { path = "../dotrs-font/tools/dotrs-fontc", default-features = fal
 
 [profile.dev]
 panic = "abort"
-debug = false
+debug = 0
+strip = "none"
+debug-assertions = false
+overflow-checks = false
+incremental = false
+codegen-units = 16
 
 [profile.release]
 panic = "abort"
