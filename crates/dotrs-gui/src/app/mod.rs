@@ -9,3 +9,4 @@ pub mod frame_tap;
 pub mod runtime;
 
 mod clip_ime_sync;
+mod tool_window_host;

@@ -21,3 +21,5 @@ pub mod popup_overlay;
 pub mod theme;
 pub mod types;
 pub mod widget_bridge;
+
+pub(crate) mod tool_window_bridge;

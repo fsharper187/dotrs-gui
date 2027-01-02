@@ -26,6 +26,9 @@ mod widgets_menu_popup_tests;
 mod widgets_range_stream_tests;
 mod widgets_v042_controls_tests;
 mod widgets_v042_parity_tests;
+mod widgets_v043_mdi_dock_tests;
+mod widgets_v043_tab_split_float_tests;
+mod widgets_v043_toolwin_parity_tests;
 
 use alloc::format;
 use dotrs::System::Console;
@@ -140,6 +143,17 @@ fn suite_main() -> i32 {
     );
     run_group(widgets_v042_controls_tests::CASES, &mut passed, &mut total);
     run_group(widgets_v042_parity_tests::CASES, &mut passed, &mut total);
+    run_group(
+        widgets_v043_tab_split_float_tests::CASES,
+        &mut passed,
+        &mut total,
+    );
+    run_group(widgets_v043_mdi_dock_tests::CASES, &mut passed, &mut total);
+    run_group(
+        widgets_v043_toolwin_parity_tests::CASES,
+        &mut passed,
+        &mut total,
+    );
 
     Console::write_line(&format!("[SUITE] {passed}/{total} passed"));
     if passed == total && total >= 32 { 0 } else { 1 }

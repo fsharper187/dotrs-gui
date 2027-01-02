@@ -44,14 +44,18 @@ pub use crate::ui::{
     place_tooltip_rect, scale_logical_to_px, try_sync_stream_bindings, unscale_px_to_logical,
 };
 pub use crate::widgets::{
-    Button, CheckBox, ComboBox, ComboBoxResponse, ComboOption, ContextMenu, GroupBox,
-    GroupBoxResponse, Label, LabelAlignH, LabelText, MenuBar, MenuBarResponse, MenuBarScope,
-    MenuScope, NumericUpDown, NumericUpDownResponse, Panel, PanelResponse, PopupMenu,
-    PopupMenuResponse, ProgressBar, ProgressValue, RadioButton, ScrollBar, ScrollBarAxis, Slider,
-    StatusBar, StatusBarScope, StatusSegmentWidth, StreamScaleMode, StreamView, TextArea,
-    TextAreaDoc, TextAreaResponse, TextBox, TextBoxResponse, TextSelectionMode, TextUndoStack,
-    ToggleLabelPlacement, ToggleSwitch, ToggleSwitchResponse, ToolBar, ToolBarOrientation,
-    ToolBarResponse, ToolBarScope, Tooltip,
+    Button, CheckBox, ComboBox, ComboBoxResponse, ComboOption, ContextMenu, DockDropZone,
+    DockLeafId, DockNode, DockState, DockWorkspace, DockWorkspaceResponse, FloatingWindow,
+    FloatingWindowResponse, FloatingWindowState, GroupBox, GroupBoxResponse, Label, LabelAlignH,
+    LabelText, MdiState, MdiWindowEntry, MdiWindowMode, MdiWorkspace, MdiWorkspaceResponse,
+    MenuBar, MenuBarResponse, MenuBarScope, MenuScope, NumericUpDown, NumericUpDownResponse, Panel,
+    PanelResponse, PopupMenu, PopupMenuResponse, ProgressBar, ProgressValue, RadioButton,
+    ScrollBar, ScrollBarAxis, Slider, SplitAxis, SplitContainer, SplitContainerResponse, StatusBar,
+    StatusBarScope, StatusSegmentWidth, StreamScaleMode, StreamView, TabControl,
+    TabControlResponse, TabItem, TabStripSide, TextArea, TextAreaDoc, TextAreaResponse, TextBox,
+    TextBoxResponse, TextSelectionMode, TextUndoStack, ToggleLabelPlacement, ToggleSwitch,
+    ToggleSwitchResponse, ToolBar, ToolBarOrientation, ToolBarResponse, ToolBarScope, ToolWindow,
+    ToolWindowHostMode, ToolWindowResponse, ToolWindowState, Tooltip,
 };
 
 pub mod app;

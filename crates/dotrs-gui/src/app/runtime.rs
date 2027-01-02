@@ -13,8 +13,9 @@ use crate::app::clip_ime_sync;
 use crate::app::executor::{AppAsyncExecutor, BoxedAppFuture, RuntimeWakeFlag};
 use crate::app::frame_tap::{
     AppConfig, AsyncExecutionPolicy, FrameCaptureTap, FrameRenderState, LoopMode,
-    SessionFrameState, StreamSlotEntry, drain_pal_events, render_and_present_frame, sync_streams,
+    SessionFrameState, StreamSlotEntry, render_and_present_frame, sync_streams,
 };
+use crate::app::tool_window_host::ToolWindowHost;
 use crate::error::GuiResult;
 use crate::reactive::{
     BindableAction, ReactiveWakeListener, WakeRegistrationId, reactive_dirty_epoch,
@@ -212,6 +213,7 @@ where
             win_size.height_px,
             win_size.dpi_scale_q8_8,
         );
+        let tool_windows = ToolWindowHost::new(pal.backend_kind(), visibility);
         let mut session = AppSession {
             model: self.model,
             view: Box::new(view),
@@ -227,6 +229,7 @@ where
             wake_flag,
             wake_reg_id,
             state,
+            tool_windows,
             capture_tap: self.config.capture_tap,
             pending_events: Vec::new(),
             last_readback_bgra8: Vec::new(),
@@ -243,20 +246,21 @@ where
     M: Clone + Send + Sync + 'static,
     C: UiCmd,
 {
-    model: M,
-    view: ViewFn<M, C>,
+    pub(crate) model: M,
+    pub(crate) view: ViewFn<M, C>,
     bindings: Vec<ActionBinding<M>>,
     cmd_handlers: Vec<CmdHandler<M, C>>,
     pub(crate) pal: GuiPal,
     pub(crate) main_window: PalWindowId,
-    renderer: GuiRenderer,
-    resources: ResourceStore,
+    pub(crate) renderer: GuiRenderer,
+    pub(crate) resources: ResourceStore,
     stream_entries: Vec<StreamSlotEntry>,
     pub(crate) memory: UiMemory,
     executor: AppAsyncExecutor,
     wake_flag: Arc<RuntimeWakeFlag>,
     wake_reg_id: WakeRegistrationId,
     pub(crate) state: SessionFrameState,
+    pub(crate) tool_windows: ToolWindowHost,
     capture_tap: Option<Box<dyn FrameCaptureTap>>,
     pending_events: Vec<PalEvent>,
     last_readback_bgra8: Vec<u8>,
@@ -268,6 +272,8 @@ where
     C: UiCmd,
 {
     fn drop(&mut self) {
+        self.tool_windows
+            .destroy_all(&mut self.pal, &mut self.renderer);
         self.renderer.notify_window_destroyed(self.main_window);
         let _ = self.pal.try_destroy_window(self.main_window);
         unregister_wake_listener(self.wake_reg_id);
@@ -283,8 +289,8 @@ where
     /// アイドル状態で再描画不要な場合は何も描画せず `Ok(false)` を返します。
     pub fn try_tick(&mut self, now_micros: u64) -> GuiResult<bool> {
         let mut events = core::mem::take(&mut self.pending_events);
-        let (closed, resized, new_dpi) =
-            drain_pal_events(&mut self.pal, self.main_window, &mut events)?;
+        let (closed, resized, new_dpi, child_dirty) =
+            self.drain_events_with_tool_windows(&mut events)?;
         if closed {
             self.state.should_close = true;
         }
@@ -307,7 +313,7 @@ where
         let woke = self.wake_flag.take_dirty();
         let current_epoch = reactive_dirty_epoch();
         if !self.state.should_render(
-            !events.is_empty(),
+            !events.is_empty() || child_dirty,
             window_dirty,
             woke,
             current_epoch,
@@ -318,19 +324,7 @@ where
 
         let epoch_before_view = reactive_dirty_epoch();
         clip_ime_sync::pull_clipboard_from_pal(&mut self.pal, &mut self.memory);
-        let model_ref = &self.model;
-        let view_fn = &mut self.view;
-        let output = Ui::try_run_frame_with_resources(
-            &mut self.memory,
-            self.state.width_px,
-            self.state.height_px,
-            self.state.dpi_scale_q8_8,
-            self.state.theme,
-            events.as_slice(),
-            now_micros,
-            Some(&self.resources),
-            |ui| (view_fn)(model_ref, ui),
-        )?;
+        let output = self.run_frame_with_tool_windows(events.as_slice(), now_micros)?;
         clip_ime_sync::sync_after_view(
             &mut self.pal,
             self.main_window,
