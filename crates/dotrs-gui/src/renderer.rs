@@ -97,15 +97,20 @@ pub struct RenderFrameReport {
 
 /// `GpuBackend` 優先・異常時フレーム欠落ゼロ自動縮退 `GuiRenderer`。
 pub struct GuiRenderer {
-    active_backend: ActiveBackendKind,
-    fallback_reason: FallbackReason,
+    pub(crate) active_backend: ActiveBackendKind,
+    pub(crate) fallback_reason: FallbackReason,
     fallback_count: u32,
-    frame_index: u64,
+    pub(crate) frame_index: u64,
     #[cfg(feature = "gpu")]
     fault_injection: GuiFaultInjection,
     #[cfg(feature = "gpu")]
-    gpu: Option<crate::gpu::GpuBackend>,
-    cpu_slots: Vec<(PalWindowId, CpuBackend)>,
+    pub(crate) gpu: Option<crate::gpu::GpuBackend>,
+    #[cfg(feature = "gpu")]
+    pub(crate) readback_ring: crate::gpu::GpuReadbackRing,
+    #[cfg(feature = "gpu")]
+    pub(crate) force_offscreen_capture_fallback: bool,
+    pub(crate) attached_hub: Option<crate::capture::FrameCaptureHub>,
+    pub(crate) cpu_slots: Vec<(PalWindowId, CpuBackend)>,
 }
 
 impl GuiRenderer {
@@ -156,6 +161,9 @@ impl GuiRenderer {
                     frame_index: 0,
                     fault_injection: config.fault_injection,
                     gpu: Some(gpu),
+                    readback_ring: crate::gpu::GpuReadbackRing::new(),
+                    force_offscreen_capture_fallback: false,
+                    attached_hub: None,
                     cpu_slots: Vec::new(),
                 }),
                 Err((reason, _err)) => Ok(Self::new_cpu(reason, config.fault_injection)),
@@ -289,12 +297,17 @@ impl GuiRenderer {
             fault_injection,
             #[cfg(feature = "gpu")]
             gpu: None,
+            #[cfg(feature = "gpu")]
+            readback_ring: crate::gpu::GpuReadbackRing::new(),
+            #[cfg(feature = "gpu")]
+            force_offscreen_capture_fallback: false,
+            attached_hub: None,
             cpu_slots: Vec::new(),
         }
     }
 
     #[cfg(feature = "gpu")]
-    fn injected_runtime_fault(&self, frame_idx: u64) -> Option<FallbackReason> {
+    pub(crate) fn injected_runtime_fault(&self, frame_idx: u64) -> Option<FallbackReason> {
         match self.fault_injection {
             GuiFaultInjection::SimulateDeviceLostOnFrame { trigger_on_frame }
                 if frame_idx >= trigger_on_frame =>
@@ -383,8 +396,10 @@ impl GuiRenderer {
     }
 
     #[cfg(feature = "gpu")]
-    fn trip_fallback(&mut self, reason: FallbackReason) {
-        self.gpu = None;
+    pub(crate) fn trip_fallback(&mut self, reason: FallbackReason) {
+        if let Some(gpu) = self.gpu.take() {
+            self.readback_ring.destroy_resources(gpu.device());
+        }
         self.active_backend = ActiveBackendKind::Cpu;
         self.fallback_reason = reason;
         self.fallback_count = self.fallback_count.saturating_add(1);
@@ -429,13 +444,13 @@ impl GuiRenderer {
         Ok(())
     }
 
-    fn find_cpu_slot(&self, window_id: PalWindowId) -> Option<usize> {
+    pub(crate) fn find_cpu_slot(&self, window_id: PalWindowId) -> Option<usize> {
         self.cpu_slots.iter().position(|(id, _)| {
             id.index == window_id.index && id.generation == window_id.generation
         })
     }
 
-    fn ensure_cpu_slot(&mut self, window_id: PalWindowId) -> usize {
+    pub(crate) fn ensure_cpu_slot(&mut self, window_id: PalWindowId) -> usize {
         if let Some(idx) = self.find_cpu_slot(window_id) {
             return idx;
         }
@@ -453,7 +468,16 @@ impl GuiRenderer {
 }
 
 #[cfg(feature = "gpu")]
-fn classify_runtime_error(err: &crate::error::GuiError) -> FallbackReason {
+impl Drop for GuiRenderer {
+    fn drop(&mut self) {
+        if let Some(gpu) = self.gpu.take() {
+            self.readback_ring.destroy_resources(gpu.device());
+        }
+    }
+}
+
+#[cfg(feature = "gpu")]
+pub(crate) fn classify_runtime_error(err: &crate::error::GuiError) -> FallbackReason {
     let msg = err.message();
     if msg.contains("DeviceLost") || msg.contains("デバイスロスト") || msg.contains("device lost")
     {

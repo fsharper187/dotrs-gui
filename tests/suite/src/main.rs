@@ -19,6 +19,10 @@ mod v03_app_async;
 mod v03_control_layer;
 mod v03_layout_render;
 mod v03_reactive;
+mod v050_capture_record_tests;
+mod v050_compositor_tests;
+mod v050_record_tests;
+mod v050_remote_compositor_tests;
 mod widgets_app_parity_tests;
 mod widgets_bars_tooltip_parity_tests;
 mod widgets_basic_tests;
@@ -174,6 +178,10 @@ fn suite_main() -> i32 {
         &mut passed,
         &mut total,
     );
+    run_group(v050_capture_record_tests::CASES, &mut passed, &mut total);
+    run_group(v050_record_tests::CASES, &mut passed, &mut total);
+    run_group(v050_remote_compositor_tests::CASES, &mut passed, &mut total);
+    run_group(v050_compositor_tests::CASES, &mut passed, &mut total);
 
     Console::write_line(&format!("[SUITE] {passed}/{total} passed"));
     if passed == total && total >= 32 { 0 } else { 1 }

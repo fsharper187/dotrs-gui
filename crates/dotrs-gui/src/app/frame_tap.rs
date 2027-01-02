@@ -185,6 +185,35 @@ pub trait FrameCaptureTap: Send {
         info: &FrameCaptureInfo,
         cpu_bgra8_if_available: Option<&[u8]>,
     );
+
+    /// 今フレームのピクセル取得（GPU 非同期 Readback または CPU `CapturedFrame` 生成）を要求するか。
+    fn wants_pixel_readback(&self) -> bool {
+        false
+    }
+
+    /// 今フレームで要求されているキャプチャ種別（`OneShot` 優先、なければ `Continuous`）。
+    fn pending_capture_trigger(&self) -> Option<crate::capture::CaptureTriggerKind> {
+        if self.wants_pixel_readback() {
+            Some(crate::capture::CaptureTriggerKind::Continuous)
+        } else {
+            None
+        }
+    }
+
+    /// 今フレームのピクセル取得が正式に受理された通知です（ワンショット要求はここで解除）。
+    fn on_readback_scheduled(&mut self, _trigger: crate::capture::CaptureTriggerKind) {}
+
+    /// 確定した `CapturedFrame` を受け取ります。
+    fn on_captured_frame(&mut self, _frame: crate::capture::CapturedFrame) {}
+
+    /// GPU 3 面リング満杯により今フレームの Readback 投入を見送った通知です。
+    fn on_gpu_busy_drop(&mut self) {}
+
+    /// 内部ブリッジが `FrameCaptureHub` を保持するための補助フックです。
+    #[doc(hidden)]
+    fn capture_hub_clone(&self) -> Option<crate::capture::FrameCaptureHub> {
+        None
+    }
 }
 
 /// 整数演算のみで厳密単調増加 PTS（マイクロ秒）を生成する追跡器です。
@@ -431,6 +460,14 @@ pub(crate) fn render_and_present_frame(
     clear_color: ColorBgra8,
     now_micros: u64,
 ) -> GuiResult<()> {
+    if st.capture_tap.is_some() {
+        return crate::app::capture_bridge::render_and_present_with_tap(
+            st,
+            display_list,
+            clear_color,
+            now_micros,
+        );
+    }
     let is_headless = st.pal.backend_kind() == PalBackendKind::Headless;
     let need_cpu_tap =
         st.capture_tap.is_some() && st.renderer.active_backend() == ActiveBackendKind::Cpu;

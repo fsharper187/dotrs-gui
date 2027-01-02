@@ -7,7 +7,22 @@ pub use crate::app::{
     App, AppSession, AsyncExecutionPolicy, FrameCaptureInfo, FrameCaptureTap, LoopMode,
     YieldNowFuture, yield_now_async,
 };
+pub use crate::capture::{
+    CapturePixelFormat, CaptureStats, CaptureTriggerKind, CapturedFrame, FrameCaptureConfig,
+    FrameCaptureHub,
+};
 pub use crate::color::{ColorBgra8, PointPx, RectPx};
+#[cfg(feature = "gpu")]
+pub use crate::compositor::{
+    AUTO_EXTERNAL_HANDLE_KINDS, CompositorGpuSurface, CompositorImportedSurface,
+    CompositorSurfaceExport, try_release_export_handle,
+};
+pub use crate::compositor::{
+    AtomicSpscCompositorRing, COMPOSITOR_RING_HEADER_SIZE, COMPOSITOR_RING_MAGIC,
+    COMPOSITOR_RING_VERSION, CompositorRingConfig, CompositorRingHeader, CompositorWindowPlacement,
+    SHARED_FRAME_SLOT_SIZE, SharedFrameSlot, SharedFrameView, try_composite_shared_windows,
+    try_init_shm_ring, try_shm_peek_frame, try_shm_publish_frame, try_shm_release_frame,
+};
 pub use crate::cpu_backend::{CPU_TILE_SIZE_PX, CpuBackend, CpuRenderStats};
 pub use crate::dl_codec::{DisplayList, DisplayListBuilder};
 pub use crate::dl_types::{
@@ -30,6 +45,22 @@ pub use crate::reactive::{
     Select2Choice, Signal, SignalId, StreamSignal, StreamSyncView, TextColorSpan, TextDoc,
     TextSelection, Trigger, TriggerSelect2Future, TriggerWaitFuture, WakeRegistrationId,
     reactive_dirty_epoch, register_wake_listener, unregister_wake_listener,
+};
+pub use crate::record::{
+    DecodedRecordedFrame, DisplayListPlayer, DisplayListRecorder, REC_FLAG_ZSTD_FRAMES,
+    RECORDED_ASSET_ENTRY_SIZE, RECORDED_FRAME_PREFIX_SIZE, RECORDING_HEADER_SIZE, RECORDING_MAGIC,
+    RECORDING_VERSION, RecordedAssetKind, RecordedAssetMeta, RecorderConfig, RecordingHeader,
+    RecordingQuota,
+};
+pub use crate::remote::{
+    REMOTE_DEFAULT_MTU_BYTES, REMOTE_FLAG_KEYFRAME, REMOTE_FLAG_PARTIAL_RECT,
+    REMOTE_FLAG_RETRANSMIT, REMOTE_FLAG_ZSTD_PAYLOAD, REMOTE_INPUT_RECORD_SIZE,
+    REMOTE_MAX_MTU_BYTES, REMOTE_MIN_MTU_BYTES, REMOTE_PACKET_HEADER_SIZE, REMOTE_PACKET_MAGIC,
+    REMOTE_PROTOCOL_VERSION, RemoteChannelKind, RemoteInputEvent, RemoteMtuConfig,
+    RemotePacketHeader, RemotePacketView, RemoteReassembleOutcome, RemoteReassembler,
+    RemoteReassemblerQuota, RemoteUiSender, SelectiveNack, StreamChunkDesc, TokenBucketPacer,
+    packetize_payload, packetize_stream_update, try_decode_input_payload,
+    try_encode_input_datagrams,
 };
 pub use crate::renderer::{
     ActiveBackendKind, FallbackReason, GuiFaultInjection, GuiRenderer, GuiRendererConfig,
@@ -68,7 +99,9 @@ pub use crate::widgets::{
 };
 
 pub mod app;
+pub mod capture;
 pub mod color;
+pub mod compositor;
 pub mod cpu_backend;
 pub mod cpu_prim;
 pub mod dl_codec;
@@ -80,6 +113,8 @@ pub mod gpu;
 pub mod gpu_bridge;
 pub mod occlusion;
 pub mod reactive;
+pub mod record;
+pub mod remote;
 pub mod renderer;
 pub mod resources;
 pub mod ui;

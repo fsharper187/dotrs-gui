@@ -8,5 +8,6 @@ pub mod executor;
 pub mod frame_tap;
 pub mod runtime;
 
+mod capture_bridge;
 mod clip_ime_sync;
 mod tool_window_host;
